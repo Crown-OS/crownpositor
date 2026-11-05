@@ -15,6 +15,7 @@ pub mod color_management;
 pub mod crownos_agent_access;
 pub mod crownos_agent_cursor;
 pub mod crownos_agent_workspace;
+pub mod crownos_android_shell;
 pub mod crownos_app_icons;
 pub mod crownos_background_effects;
 pub mod crownos_capture_privacy;
