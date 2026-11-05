@@ -1,6 +1,7 @@
 pub mod affine;
 pub mod app_icon;
 pub mod app_key;
+pub mod client_identity;
 pub mod consent_dialog;
 pub mod consent_questions;
 pub mod consent_surface;

@@ -17,7 +17,7 @@ pub mod window;
 
 pub use agent_glow::{AgentGlow, GlowRequest};
 pub use label::TextRenderer;
-pub use palette::FramePalette;
+pub use palette::{FramePalette, Theme};
 pub use shadow::GlassShadow;
 pub use title_bar::{TitleBar, TitleBarParams};
 pub use window::{Border, WindowDecoration};

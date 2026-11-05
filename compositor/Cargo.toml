@@ -63,6 +63,8 @@ ddc = "0.2.2"
 ddc-i2c = { version = "0.2.2", default-features = false, features = ["with-linux"] }
 wayland-protocols-plasma = { version = "0.3", default-features = false, features = ["server"] }
 resvg = { version = "0.48.1", default-features = false }
+# SO_PEERCRED, to tell the Android runtime daemon by its executable as it connects.
+rustix = { version = "1.1", default-features = false, features = ["net", "std"] }
 zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # A `wlr-randr` stand-in for developing the output-management protocol, built

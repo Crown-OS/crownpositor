@@ -32,6 +32,7 @@ pub fn action_detail(action: &Action) -> Cow<'static, str> {
         Action::ToggleFloating => "toggle-floating",
         Action::ToggleFullscreen => "toggle-fullscreen",
         Action::ToggleMaximize => "toggle-maximize",
+        Action::AndroidBack => "android-back",
         Action::ToggleWorkspaceMode => "toggle-workspace-mode",
         Action::SetWorkspaceMode(_) => "set-mode",
         Action::SnapWindow(_) => "snap",
