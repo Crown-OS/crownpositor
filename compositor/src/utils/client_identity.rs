@@ -74,6 +74,14 @@ pub fn android_peer(client: &Client) -> Option<AndroidPeer> {
         .and_then(|state| state.android_peer)
 }
 
+/// Which of our programs `client` is, if it is one and unsandboxed.
+pub fn executable(client: &Client) -> Option<KnownExecutable> {
+    client
+        .get_data::<ClientState>()
+        .and_then(ClientState::verified_executable)
+        .and_then(KnownExecutable::of_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
