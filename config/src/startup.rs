@@ -54,17 +54,41 @@ pub fn commands(lines: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// One program to start, and where its line came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupEntry {
+    pub argv: Vec<String>,
+    pub from_session: bool,
+}
+
 /// The session programs, then the user's own programs that are not session
-/// programs too. A home from an earlier release can still list a session
-/// program in `startup`, and it must not start two times.
-pub fn session_then_user_commands(session: &[String], user: &[String]) -> Vec<Vec<String>> {
-    let mut all = commands(session);
+/// programs too. A session program whose argv[0] is in `disabled` is dropped.
+/// A home from an earlier release can still list a session program in
+/// `startup`. That copy does not start two times, and it stays off when the
+/// session program is disabled.
+pub fn startup_entries(
+    session: &[String],
+    user: &[String],
+    disabled: &[String],
+) -> Vec<StartupEntry> {
+    let session_commands = commands(session);
+    let mut entries: Vec<StartupEntry> = session_commands
+        .iter()
+        .filter(|argv| !disabled.contains(&argv[0]))
+        .map(|argv| StartupEntry {
+            argv: argv.clone(),
+            from_session: true,
+        })
+        .collect();
     for argv in commands(user) {
-        if !all.contains(&argv) {
-            all.push(argv);
+        if !session_commands.contains(&argv) {
+            entries.push(StartupEntry {
+                argv,
+                from_session: false,
+            });
         }
     }
-    all
+    entries
 }
 
 #[cfg(test)]
@@ -107,24 +131,64 @@ mod tests {
         assert_eq!(commands(&lines), [vec!["crownbar".to_string()]]);
     }
 
+    fn lines(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|entry| (*entry).to_owned()).collect()
+    }
+
+    fn argvs(entries: &[StartupEntry]) -> Vec<Vec<&str>> {
+        entries
+            .iter()
+            .map(|entry| entry.argv.iter().map(String::as_str).collect())
+            .collect()
+    }
+
     #[test]
     fn a_session_program_in_the_user_list_starts_one_time() {
-        let session = vec![
-            "crownpaper".to_string(),
-            "crownos-theme-engine watch".to_string(),
-        ];
-        let user = vec![
-            "crownpaper".to_string(),
-            "crownos-theme-engine  watch".to_string(),
-            "kitty".to_string(),
-        ];
+        let entries = startup_entries(
+            &lines(&["crownpaper", "crownos-theme-engine watch"]),
+            &lines(&["crownpaper", "crownos-theme-engine  watch", "kitty"]),
+            &[],
+        );
         assert_eq!(
-            session_then_user_commands(&session, &user),
+            argvs(&entries),
             [
-                vec!["crownpaper".to_string()],
-                vec!["crownos-theme-engine".to_string(), "watch".to_string()],
-                vec!["kitty".to_string()],
+                vec!["crownpaper"],
+                vec!["crownos-theme-engine", "watch"],
+                vec!["kitty"]
             ]
         );
+        let origins: Vec<bool> = entries.iter().map(|entry| entry.from_session).collect();
+        assert_eq!(origins, [true, true, false]);
+    }
+
+    #[test]
+    fn a_disabled_session_program_is_dropped_by_its_exact_name() {
+        let entries = startup_entries(
+            &lines(&["crowndock", "crownbar --compact", "crownbar-extra"]),
+            &[],
+            &lines(&["crownbar", "crowndoc"]),
+        );
+        assert_eq!(argvs(&entries), [vec!["crowndock"], vec!["crownbar-extra"]]);
+    }
+
+    #[test]
+    fn the_user_can_still_start_a_program_that_is_disabled_for_the_session() {
+        let entries = startup_entries(
+            &lines(&["crownbar"]),
+            &lines(&["crownbar --mine"]),
+            &lines(&["crownbar"]),
+        );
+        assert_eq!(argvs(&entries), [vec!["crownbar", "--mine"]]);
+        assert!(!entries[0].from_session);
+    }
+
+    #[test]
+    fn an_old_user_copy_of_a_disabled_session_program_stays_off() {
+        let entries = startup_entries(
+            &lines(&["crownbar"]),
+            &lines(&["crownbar"]),
+            &lines(&["crownbar"]),
+        );
+        assert!(entries.is_empty());
     }
 }

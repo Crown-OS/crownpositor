@@ -3,7 +3,7 @@
 //! Every arm mutates the model and nothing else; geometry, focus and the
 //! invariant check happen once at the end.
 
-use std::{os::unix::process::CommandExt, process::Stdio};
+use std::{io, os::unix::process::CommandExt, process::Stdio};
 
 use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SERIAL_COUNTER};
 
@@ -83,7 +83,9 @@ impl State {
             }
 
             Action::Spawn(argv) => {
-                self.spawn(&argv);
+                if let Err(err) = self.spawn(&argv) {
+                    tracing::warn!(%err, command = %argv.join(" "), "failed to spawn");
+                }
             }
 
             Action::SwitchVt(vt) => {
@@ -548,19 +550,27 @@ impl State {
 
     pub fn run_startup(&self) {
         let compositor = &self.config.current.compositor;
-        for argv in config::startup::session_then_user_commands(
+        for entry in config::startup::startup_entries(
             &compositor.session_startup,
             &compositor.startup,
+            &compositor.disabled_session_startup,
         ) {
-            tracing::info!(command = %argv.join(" "), "startup");
-            self.spawn(&argv);
+            let program = &entry.argv[0];
+            tracing::info!(command = %entry.argv.join(" "), "startup");
+            match self.spawn(&entry.argv) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound && entry.from_session => {
+                    tracing::debug!(program, "{program} is not installed");
+                }
+                Err(err) => tracing::warn!(%err, program, "failed to spawn"),
+            }
         }
     }
 
     /// `setsid` reparents the child to init, so the compositor never has to reap.
-    fn spawn(&self, argv: &[String]) {
+    fn spawn(&self, argv: &[String]) -> io::Result<()> {
         let Some((program, args)) = argv.split_first() else {
-            return;
+            return Ok(());
         };
 
         let mut command = std::process::Command::new(program);
@@ -589,9 +599,8 @@ impl State {
             });
         }
 
-        match command.spawn() {
-            Ok(child) => tracing::debug!(program, pid = child.id(), "spawned"),
-            Err(err) => tracing::warn!(%err, program, "failed to spawn"),
-        }
+        let child = command.spawn()?;
+        tracing::debug!(program, pid = child.id(), "spawned");
+        Ok(())
     }
 }
