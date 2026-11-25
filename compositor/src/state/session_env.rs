@@ -86,8 +86,16 @@ async fn export(variables: &[(&str, String)]) -> zbus::Result<()> {
     // the portal.
     if let Err(err) = call_systemd(&bus, "SetEnvironment", &(assignments,)).await {
         tracing::debug!(%err, "no systemd user manager to hand the environment to");
-    } else if let Err(err) = call_systemd(&bus, "StartUnit", &(SESSION_TARGET, "replace")).await {
-        tracing::warn!(%err, unit = SESSION_TARGET, "could not start the session target");
+    } else {
+        match call_systemd(&bus, "StartUnit", &(SESSION_TARGET, "replace")).await {
+            Ok(_) => tracing::info!(unit = SESSION_TARGET, "session target started"),
+            Err(err) if is_missing_unit(&err) => {
+                tracing::debug!(%err, unit = SESSION_TARGET, "the session target is not installed");
+            }
+            Err(err) => {
+                tracing::warn!(%err, unit = SESSION_TARGET, "could not start the session target");
+            }
+        }
     }
     tracing::info!("session environment exported for activated services");
     Ok(())
@@ -109,4 +117,16 @@ where
         body,
     )
     .await
+}
+
+fn is_missing_unit(err: &zbus::Error) -> bool {
+    match err {
+        zbus::Error::MethodError(name, message, _) => {
+            name.as_str().ends_with("NoSuchUnit")
+                || message
+                    .as_deref()
+                    .is_some_and(|text| text.contains("not found"))
+        }
+        _ => false,
+    }
 }

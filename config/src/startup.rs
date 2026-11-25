@@ -72,22 +72,26 @@ pub fn startup_entries(
     disabled: &[String],
 ) -> Vec<StartupEntry> {
     let session_commands = commands(session);
-    let mut entries: Vec<StartupEntry> = session_commands
-        .iter()
-        .filter(|argv| !disabled.contains(&argv[0]))
+    let user_entries: Vec<StartupEntry> = commands(user)
+        .into_iter()
+        .filter(|argv| !session_commands.contains(argv))
         .map(|argv| StartupEntry {
-            argv: argv.clone(),
+            argv,
+            from_session: false,
+        })
+        .collect();
+    let mut entries: Vec<StartupEntry> = session_commands
+        .into_iter()
+        .filter(|argv| {
+            argv.first()
+                .is_some_and(|program| !disabled.contains(program))
+        })
+        .map(|argv| StartupEntry {
+            argv,
             from_session: true,
         })
         .collect();
-    for argv in commands(user) {
-        if !session_commands.contains(&argv) {
-            entries.push(StartupEntry {
-                argv,
-                from_session: false,
-            });
-        }
-    }
+    entries.extend(user_entries);
     entries
 }
 

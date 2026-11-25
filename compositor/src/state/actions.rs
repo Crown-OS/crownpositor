@@ -555,10 +555,11 @@ impl State {
             &compositor.startup,
             &compositor.disabled_session_startup,
         ) {
-            let program = &entry.argv[0];
-            tracing::info!(command = %entry.argv.join(" "), "startup");
+            let Some(program) = entry.argv.first() else {
+                continue;
+            };
             match self.spawn(&entry.argv) {
-                Ok(()) => {}
+                Ok(()) => tracing::info!(command = %entry.argv.join(" "), "startup"),
                 Err(err) if err.kind() == io::ErrorKind::NotFound && entry.from_session => {
                     tracing::debug!(program, "{program} is not installed");
                 }
