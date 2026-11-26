@@ -47,12 +47,8 @@ impl State {
             .collect();
         let bindings = &self.input.bindings;
         let config = &self.config.current;
-        let chords_grabbed_elsewhere = [
-            config.keybinds.launcher,
-            config.keybinds.dictation,
-            config.input.dictation_hotkey,
-        ]
-        .map(Chord::from);
+        let chords_grabbed_elsewhere =
+            [config.keybinds.dictation, config.input.dictation_hotkey].map(Chord::from);
         let chords = assign_chords(&requests, &config.keybinds.app_keybinds, |chord| {
             bindings.is_bound(chord) || chords_grabbed_elsewhere.contains(&chord)
         });

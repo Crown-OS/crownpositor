@@ -1,11 +1,11 @@
-//! The binding table: the defaults, whatever the config lays over them, and
-//! lookup from a key event.
+//! The binding table: the defaults, the launcher chord, whatever the config
+//! lays over them, and lookup from a key event.
 
 use std::collections::HashMap;
 
 use smithay::input::keyboard::{KeysymHandle, ModifiersState};
 
-use config::Binding;
+use config::Keybinds;
 
 use crate::backend::Preference;
 use crate::input::shortcuts::{
@@ -36,16 +36,22 @@ impl Bindings {
         bindings
     }
 
-    /// The defaults with the config's rows laid over them.
+    /// The defaults, then `keybinds.launcher`, then the `custom_keybinds` rows
+    /// laid over them.
     ///
     /// A row rebinds one chord and leaves every other alone, so adding a
     /// shortcut cannot cost the user their way out of the session. Binding
     /// `none` deletes a chord instead, which hands the key back to whatever has
     /// focus — the only way to reach an application's own `Super+L`.
-    pub fn with_custom(custom: &[Binding], backend: Preference) -> Self {
+    pub fn from_keybinds(keybinds: &Keybinds, backend: Preference) -> Self {
         let mut bindings = Self::defaults(backend);
 
-        for Override { chord, action } in custom::overrides(custom) {
+        let launcher = Chord::from(keybinds.launcher);
+        if !launcher.is_empty() {
+            bindings.bind(launcher, defaults::launcher_action());
+        }
+
+        for Override { chord, action } in custom::overrides(&keybinds.custom_keybinds) {
             if chord.is_empty() {
                 tracing::debug!(?action, "a keybind with no shortcut binds nothing");
             } else if matches!(action, Action::None) {
@@ -95,16 +101,20 @@ impl Bindings {
 
 #[cfg(test)]
 mod tests {
+    use config::Binding;
     use crownos_config::Keybind;
 
     use super::*;
     use crate::input::shortcuts::action::{Direction, Lid, WorkspaceRef};
 
-    fn chord(written: &str) -> Chord {
+    fn keybind(written: &str) -> Keybind {
         written
-            .parse::<Keybind>()
+            .parse()
             .unwrap_or_else(|err| panic!("`{written}`: {err}"))
-            .into()
+    }
+
+    fn chord(written: &str) -> Chord {
+        keybind(written).into()
     }
 
     fn row(keys: &str, action: &str) -> Binding {
@@ -112,6 +122,28 @@ mod tests {
             keys: keys.to_owned(),
             action: action.to_owned(),
         }
+    }
+
+    fn with_launcher(launcher: &str, custom: &[Binding]) -> Bindings {
+        Bindings::from_keybinds(
+            &Keybinds {
+                launcher: keybind(launcher),
+                custom_keybinds: custom.to_vec(),
+                ..Keybinds::default()
+            },
+            Preference::Kms,
+        )
+    }
+
+    fn with_custom(custom: &[Binding]) -> Bindings {
+        with_launcher("Super+Space", custom)
+    }
+
+    fn launcher_toggle() -> Option<Action> {
+        Some(Action::Spawn(vec![
+            "crownlauncher".to_owned(),
+            "toggle".to_owned(),
+        ]))
     }
 
     fn bound(bindings: &Bindings, keys: &str) -> Option<Action> {
@@ -230,7 +262,7 @@ mod tests {
     #[test]
     fn an_empty_config_leaves_the_defaults_alone() {
         assert_eq!(
-            bound(&Bindings::with_custom(&[], Preference::Kms), "Super+Q"),
+            bound(&with_custom(&[]), "Super+Q"),
             Some(Action::CloseWindow)
         );
     }
@@ -245,7 +277,7 @@ mod tests {
 
     #[test]
     fn a_custom_row_adds_without_costing_a_default() {
-        let bindings = Bindings::with_custom(&[row("Super+B", "spawn firefox")], Preference::Kms);
+        let bindings = with_custom(&[row("Super+B", "spawn firefox")]);
 
         assert_eq!(
             bound(&bindings, "Super+B"),
@@ -260,8 +292,7 @@ mod tests {
 
     #[test]
     fn a_custom_row_replaces_the_default_on_the_same_chord() {
-        let bindings =
-            Bindings::with_custom(&[row("Super+Enter", "spawn alacritty")], Preference::Kms);
+        let bindings = with_custom(&[row("Super+Enter", "spawn alacritty")]);
 
         assert_eq!(
             bound(&bindings, "Super+Enter"),
@@ -272,7 +303,7 @@ mod tests {
     /// Deleted rather than bound to a no-op, so the key reaches the client.
     #[test]
     fn binding_none_gives_the_chord_back_to_the_client() {
-        let bindings = Bindings::with_custom(&[row("Super+L", "none")], Preference::Kms);
+        let bindings = with_custom(&[row("Super+L", "none")]);
 
         assert_eq!(bound(&bindings, "Super+L"), None);
         assert_eq!(
@@ -284,8 +315,7 @@ mod tests {
 
     #[test]
     fn a_modifier_only_row_fires_on_its_own_mask() {
-        let bindings =
-            Bindings::with_custom(&[row("Super+Ctrl", "spawn crownlauncher")], Preference::Kms);
+        let bindings = with_custom(&[row("Super+Ctrl", "spawn crownlauncher")]);
 
         assert_eq!(
             bindings.lookup_mod_only(chord("Super+Ctrl").mods),
@@ -296,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_row_with_no_shortcut_is_ignored() {
-        let bindings = Bindings::with_custom(&[row("None", "quit")], Preference::Kms);
+        let bindings = with_custom(&[row("None", "quit")]);
 
         assert_eq!(
             bound(&bindings, "Super+Shift+E"),
@@ -307,17 +337,81 @@ mod tests {
 
     #[test]
     fn the_last_row_on_a_chord_wins() {
-        let bindings = Bindings::with_custom(
-            &[
-                row("Super+B", "spawn firefox"),
-                row("Super+B", "spawn chromium"),
-            ],
-            Preference::Kms,
-        );
+        let bindings = with_custom(&[
+            row("Super+B", "spawn firefox"),
+            row("Super+B", "spawn chromium"),
+        ]);
 
         assert_eq!(
             bound(&bindings, "Super+B"),
             Some(Action::Spawn(vec!["chromium".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn the_launcher_chord_toggles_the_launcher() {
+        assert_eq!(bound(&with_custom(&[]), "Super+Space"), launcher_toggle());
+    }
+
+    #[test]
+    fn a_new_launcher_chord_moves_the_toggle() {
+        let bindings = with_launcher("Super+A", &[]);
+
+        assert_eq!(bound(&bindings, "Super+A"), launcher_toggle());
+        assert_eq!(bound(&bindings, "Super+Space"), None);
+    }
+
+    #[test]
+    fn a_launcher_chord_of_none_binds_nothing() {
+        let bindings = with_launcher("None", &[]);
+
+        assert_eq!(bound(&bindings, "Super+Space"), None);
+        assert!(
+            !bindings
+                .keys
+                .values()
+                .any(|action| Some(action) == launcher_toggle().as_ref()),
+            "no chord may toggle the launcher"
+        );
+    }
+
+    #[test]
+    fn a_modifier_only_launcher_chord_fires_on_its_own_mask() {
+        let bindings = with_launcher("Super", &[]);
+
+        assert_eq!(
+            bindings.lookup_mod_only(chord("Super").mods),
+            launcher_toggle()
+        );
+    }
+
+    #[test]
+    fn a_custom_row_on_the_launcher_chord_wins() {
+        let bindings = with_custom(&[row("Super+Space", "spawn rofi -show drun")]);
+
+        assert_eq!(
+            bound(&bindings, "Super+Space"),
+            Some(Action::Spawn(vec![
+                "rofi".to_owned(),
+                "-show".to_owned(),
+                "drun".to_owned(),
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_custom_none_row_unbinds_the_launcher_chord() {
+        assert_eq!(
+            bound(&with_custom(&[row("Super+Space", "none")]), "Super+Space"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_launcher_chord_replaces_a_default_on_the_same_chord() {
+        assert_eq!(
+            bound(&with_launcher("Super+Q", &[]), "Super+Q"),
+            launcher_toggle()
         );
     }
 }
