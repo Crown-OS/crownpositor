@@ -217,9 +217,11 @@ pub(super) fn convert(
             block.layer.get_or_insert(Context::placeholder_layer(name));
             Some(block)
         }
-        Node::Button { .. } | Node::Toggle { .. } | Node::Slider { .. } | Node::Select { .. } => {
-            None
-        }
+        Node::Button { .. }
+        | Node::Toggle { .. }
+        | Node::Slider { .. }
+        | Node::Select { .. }
+        | Node::Island(_) => None,
     }
 }
 
@@ -382,7 +384,7 @@ fn apply(
             Class::Justify(justify) => style.justify_content = Some(justify_content(*justify)),
             Class::Grow => style.flex_grow = 1.0,
             Class::Truncate => text.single_line = true,
-            Class::Hidden => {}
+            Class::Hidden | Class::Role(_) | Class::Tinted => {}
         }
     }
 }
