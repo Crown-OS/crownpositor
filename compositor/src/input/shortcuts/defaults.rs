@@ -31,6 +31,9 @@ const SUPER_CTRL: Mods = Mods {
 
 const TERMINAL: &str = "kitty";
 
+/// The documented command that shows or hides the launcher.
+const LAUNCHER_TOGGLE: [&str; 2] = ["crownlauncher", "toggle"];
+
 /// The workspaces reachable by their own digit, in order.
 const WORKSPACE_KEYS: [KeyCode; 9] = [
     KeyCode::Digit1,
@@ -103,10 +106,15 @@ pub fn nested_bindings() -> impl Iterator<Item = (Keybind, Action)> {
         .map(|(key, action)| (Keybind::new(SUPER_SHIFT, Some(key)), action))
 }
 
+/// What the `keybinds.launcher` chord does.
+pub fn launcher_action() -> Action {
+    Action::Spawn(LAUNCHER_TOGGLE.map(str::to_owned).to_vec())
+}
+
 /// Every built-in binding.
 ///
-/// `Super+Space` is left alone: `keybinds.launcher` defaults to it, and a
-/// compositor binding on the same chord would shadow the launcher.
+/// `Super+Space` is left alone: `keybinds.launcher` defaults to it, and the
+/// launcher chord is bound from the config, not from this table.
 pub fn bindings() -> impl Iterator<Item = (Keybind, Action)> {
     let fixed = [
         (SUPER_SHIFT, KeyCode::E, Action::Quit),

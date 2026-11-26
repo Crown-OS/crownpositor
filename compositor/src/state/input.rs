@@ -73,8 +73,8 @@ pub struct InputState {
 impl InputState {
     pub fn new(config: &Config) -> Self {
         Self {
-            bindings: Bindings::with_custom(
-                &config.keybinds.custom_keybinds,
+            bindings: Bindings::from_keybinds(
+                &config.keybinds,
                 crate::backend::Preference::detect(),
             ),
             app_keybinds: AppKeybinds::default(),

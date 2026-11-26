@@ -294,8 +294,7 @@ impl State {
     /// Only the presentation half of window rules is retro-applied: a window
     /// floated by hand must not be re-tiled because an unrelated rule was edited.
     pub fn apply_config(&mut self, new: Config) {
-        self.input.bindings =
-            Bindings::with_custom(&new.keybinds.custom_keybinds, self.backend.preference());
+        self.input.bindings = Bindings::from_keybinds(&new.keybinds, self.backend.preference());
 
         self.shell.set_default_mode(new.compositor.layout);
         self.shell.set_gaps(Gaps {
@@ -408,8 +407,9 @@ impl State {
             }
 
             Update::CustomKeybinds(custom) => {
-                self.input.bindings = Bindings::with_custom(&custom, self.backend.preference());
                 config.keybinds.custom_keybinds = custom;
+                self.input.bindings =
+                    Bindings::from_keybinds(&config.keybinds, self.backend.preference());
                 self.assign_app_keybinds();
             }
             Update::AppKeybinds(app_keybinds) => {
@@ -418,6 +418,8 @@ impl State {
             }
             Update::Launcher(launcher) => {
                 config.keybinds.launcher = launcher;
+                self.input.bindings =
+                    Bindings::from_keybinds(&config.keybinds, self.backend.preference());
                 self.assign_app_keybinds();
             }
             Update::DictationChord(dictation) => {
