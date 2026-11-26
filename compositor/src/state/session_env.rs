@@ -1,13 +1,18 @@
 //! Hands this session's displays to D-Bus activation and the systemd user
 //! manager. Services started on demand — xdg-desktop-portal and its backends
 //! above all — inherit their environment from there, not from the compositor,
-//! and without this they find no display to connect to.
+//! and without this they find no display to connect to. Then starts
+//! [`SESSION_TARGET`], so user units that want `graphical-session.target`
+//! start with that environment.
 
 use std::{collections::HashMap, ffi::OsStr};
 
 use crate::state::State;
 
 pub const DESKTOP_NAME: &str = "CrownOS";
+
+/// Binds `graphical-session.target`, which refuses a manual start.
+const SESSION_TARGET: &str = "crownos-session.target";
 
 const EXPORTED: [&str; 4] = [
     "WAYLAND_DISPLAY",
@@ -79,18 +84,29 @@ async fn export(variables: &[(&str, String)]) -> zbus::Result<()> {
         .collect();
     // Without a systemd user manager, D-Bus activation alone still reaches
     // the portal.
-    if let Err(err) = bus
-        .call_method(
-            Some("org.freedesktop.systemd1"),
-            "/org/freedesktop/systemd1",
-            Some("org.freedesktop.systemd1.Manager"),
-            "SetEnvironment",
-            &(assignments,),
-        )
-        .await
-    {
+    if let Err(err) = call_systemd(&bus, "SetEnvironment", &(assignments,)).await {
         tracing::debug!(%err, "no systemd user manager to hand the environment to");
+    } else if let Err(err) = call_systemd(&bus, "StartUnit", &(SESSION_TARGET, "replace")).await {
+        tracing::warn!(%err, unit = SESSION_TARGET, "could not start the session target");
     }
     tracing::info!("session environment exported for activated services");
     Ok(())
+}
+
+async fn call_systemd<Body>(
+    bus: &zbus::Connection,
+    method: &str,
+    body: &Body,
+) -> zbus::Result<zbus::Message>
+where
+    Body: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    bus.call_method(
+        Some("org.freedesktop.systemd1"),
+        "/org/freedesktop/systemd1",
+        Some("org.freedesktop.systemd1.Manager"),
+        method,
+        body,
+    )
+    .await
 }
