@@ -48,7 +48,6 @@ impl State {
     /// icons windows' motions carry out of them.
     pub fn refresh_app_icons(&mut self) {
         let focused = self.shell.focused_window_id();
-        let agent_output = self.agent_output_id();
         let mut apps = Vec::new();
         for tile in self.shell.tiles() {
             if surface::has_parent(tile.surface()) {
@@ -57,7 +56,7 @@ impl State {
             let for_agent = self
                 .shell
                 .location(tile.id())
-                .is_some_and(|location| Some(location.output) == agent_output);
+                .is_some_and(|location| self.is_agent_output(location.output));
             surface::with_app_id(tile.surface(), |app_id| {
                 if !app_id.is_empty() {
                     AppWindows::count_into(

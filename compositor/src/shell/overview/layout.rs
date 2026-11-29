@@ -25,6 +25,7 @@ pub(super) struct Fingerprint {
     output: (i32, i32, i32, i32),
     usable: (i32, i32, i32, i32),
     workspaces: usize,
+    agents: usize,
     active: usize,
     /// Every window's identity and size on every workspace, folded together.
     /// Order matters: a window raised above another re-reads the grid.
@@ -55,6 +56,7 @@ impl Fingerprint {
             output: corners(geometry),
             usable: corners(usable),
             workspaces: monitor.workspaces().len(),
+            agents: monitor.agent_tile_count(),
             active: monitor.active_index(),
             windows,
         }
@@ -116,13 +118,18 @@ impl SpaceControl {
             scene::grid(self.canvas, &self.sizes, &self.metrics, &mut page.grid);
         }
 
-        self.add = scene::bar_with_add(
+        let previews = monitor.workspaces().len();
+        let agents = monitor.agent_tile_count();
+        scene::bar(
             self.canvas,
-            monitor.workspaces().len(),
+            previews + agents + 1,
             &self.metrics,
             &mut self.bar,
         );
+        self.add = self.bar.pop();
+        self.agent_slots = self.bar.split_off(previews.min(self.bar.len()));
         self.ids.ensure(self.bar.len());
+        self.ids.ensure_agents(agents);
         self.windows_hover.resize(self.grid().len());
         self.workspaces_hover.resize(self.bar.len() + 1);
         self.making_room = None;
@@ -143,6 +150,7 @@ mod tests {
             output: (0, 0, 1920, 1080),
             usable: (0, 32, 1920, 1048),
             workspaces: 2,
+            agents: 0,
             active: 0,
             windows: 11,
         };

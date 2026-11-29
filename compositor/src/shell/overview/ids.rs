@@ -10,6 +10,7 @@ pub struct OverviewIds {
     pub backdrop: Id,
     pub add: TileIds,
     previews: Vec<TileIds>,
+    agents: Vec<TileIds>,
 }
 
 impl Default for OverviewIds {
@@ -18,6 +19,7 @@ impl Default for OverviewIds {
             backdrop: Id::new(),
             add: TileIds::default(),
             previews: Vec::new(),
+            agents: Vec::new(),
         }
     }
 }
@@ -26,6 +28,17 @@ impl OverviewIds {
     /// `None` for a preview the bar has not been laid out with yet.
     pub fn preview(&self, index: usize) -> Option<&TileIds> {
         self.previews.get(index)
+    }
+
+    /// `None` for an agent workspace tile the bar has not been laid out with yet.
+    pub fn agent(&self, index: usize) -> Option<&TileIds> {
+        self.agents.get(index)
+    }
+
+    pub(super) fn ensure_agents(&mut self, agents: usize) {
+        if self.agents.len() < agents {
+            self.agents.resize_with(agents, TileIds::default);
+        }
     }
 
     /// Grows to `previews`, never renumbering the ones already on screen.

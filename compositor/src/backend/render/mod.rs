@@ -41,10 +41,10 @@ use smithay::backend::{
 use crate::{
     rendering::{decorate::TileDecorator, rounded::GlesDecorator},
     shaders::{
-        blur::BlurShaders, border::BorderShader, color::ColorConvertShader, flood::FloodShader,
-        glazed::GlazedShader, lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader,
-        shadow::ShadowShader, sprite_blur::SpriteBlurShader, title_bar::TitleBarShader,
-        warp::WarpShaders,
+        agent_glow::AgentGlowShader, blur::BlurShaders, border::BorderShader,
+        color::ColorConvertShader, flood::FloodShader, glazed::GlazedShader,
+        lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader, shadow::ShadowShader,
+        sprite_blur::SpriteBlurShader, title_bar::TitleBarShader, warp::WarpShaders,
     },
 };
 
@@ -144,6 +144,9 @@ impl CrownRenderer for GlesRenderer {
         ColorConvertShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
         BlurShaders::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
         BorderShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
+        if let Err(error) = AgentGlowShader::init(self) {
+            tracing::warn!(%error, "screens that agents control will not glow");
+        }
         ShadowShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
         WarpShaders::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
         SpriteBlurShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
@@ -167,6 +170,9 @@ impl<'render> CrownRenderer for KmsRenderer<'render> {
         BlurShaders::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))?;
         BorderShader::init(self.as_mut())
             .map_err(|err| RenderInitError::Shader(err.to_string()))?;
+        if let Err(error) = AgentGlowShader::init(self.as_mut()) {
+            tracing::warn!(%error, "screens that agents control will not glow");
+        }
         ShadowShader::init(self.as_mut())
             .map_err(|err| RenderInitError::Shader(err.to_string()))?;
         WarpShaders::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))?;

@@ -2,6 +2,7 @@ mod actions;
 mod activity;
 pub mod agent_access;
 pub mod agent_seats;
+pub mod agent_workspaces;
 mod app_icons;
 mod backend;
 mod brightness;
@@ -110,6 +111,8 @@ pub struct State {
         std::collections::HashMap<crownos_config::schema::AppKey, std::time::Instant>,
     /// The seats behind `crownos_agent_cursor_v1`, one per agent.
     pub agent_seats: agent_seats::AgentSeats,
+    /// The workspace of each agent's own, behind `crownos_agent_workspace_v1`.
+    pub agent_workspaces: agent_workspaces::AgentWorkspaces,
     /// The seats behind `crownos_guest_seat_v1`, one per remote desktop guest.
     pub guest_seats: guest_seats::GuestSeats,
     /// The `crownos_secret_input_v1` request being confirmed or typed.
@@ -238,6 +241,7 @@ impl State {
             context_answered: std::collections::HashSet::new(),
             context_cooldown: std::collections::HashMap::new(),
             agent_seats: agent_seats::AgentSeats::default(),
+            agent_workspaces: agent_workspaces::AgentWorkspaces::default(),
             guest_seats: guest_seats::GuestSeats::default(),
             secret_typing: secret_typing::SecretTyping::default(),
             consent_dialogs: consent_dialogs::ConsentDialogs::default(),

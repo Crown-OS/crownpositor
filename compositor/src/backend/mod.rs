@@ -30,6 +30,7 @@
 //! [`PassThrough`]: crate::rendering::decorate::PassThrough
 //! [`BackendState`]: crate::state::BackendState
 
+pub mod agent_output;
 pub mod capture;
 pub mod debug_frames;
 pub mod frame_clock;

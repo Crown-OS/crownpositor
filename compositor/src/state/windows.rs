@@ -35,10 +35,7 @@ use crate::{
         ClientState, State,
         activity::{ActivityCounters, FLUSH_INTERVAL},
     },
-    utils::{
-        id::{OutputId, WindowId},
-        surface,
-    },
+    utils::{id::WindowId, surface},
 };
 
 /// Which windows must never be captured, and why, plus what each watcher was
@@ -132,19 +129,10 @@ struct PluginWindow {
 }
 
 impl State {
-    /// The output agents' windows live on, while it exists.
-    pub fn agent_output_id(&self) -> Option<OutputId> {
-        let output = self.virtual_outputs.compositor_owned()?;
-        Some(self.shell.monitor(output)?.id())
-    }
-
     pub fn is_on_agent_workspace(&self, id: WindowId) -> bool {
-        let Some(agent) = self.agent_output_id() else {
-            return false;
-        };
         self.shell
             .location(id)
-            .is_some_and(|location| location.output == agent)
+            .is_some_and(|location| self.is_agent_output(location.output))
     }
 
     /// Whether anyone needs the window directory this iteration: a protocol client, a plugin
@@ -167,7 +155,6 @@ impl State {
         let now = Instant::now();
         self.windows.flagged.retain(|_, until| *until > now);
         let focus = self.shell.focused_window_id();
-        let agent_output = self.agent_output_id();
         let mut control = Vec::new();
         let mut context = Vec::new();
         let mut plugin = Vec::new();
@@ -211,7 +198,7 @@ impl State {
                 output: monitor.output().name(),
                 workspace: workspace_identifier(location.workspace),
             };
-            let on_agent = Some(location.output) == agent_output;
+            let on_agent = self.is_agent_output(location.output);
             let activated = focus == Some(id);
             let minimized = tile.is_minimized();
             let state = tile.state();

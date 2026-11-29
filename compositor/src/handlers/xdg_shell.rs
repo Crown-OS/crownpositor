@@ -300,7 +300,7 @@ impl State {
         let picks_its_monitor = carried.is_none()
             && !matches!(
                 target,
-                Some(LaunchTarget::Headless | LaunchTarget::Output(_))
+                Some(LaunchTarget::Headless | LaunchTarget::Agent(_) | LaunchTarget::Output(_))
             )
             && rules.fullscreen != Some(false);
         let fullscreen_on = unmapped
@@ -346,6 +346,12 @@ impl State {
         // and never takes the keyboard from the user.
         if target == Some(LaunchTarget::Headless) {
             rules.floating = Some(true);
+            rules.focus = Some(false);
+        }
+        // An agent's own workspace has the size of the user's monitor, so its
+        // windows lay out as they would for the user, but never take the
+        // user's keyboard.
+        if matches!(target, Some(LaunchTarget::Agent(_))) {
             rules.focus = Some(false);
         }
         if streamed {

@@ -98,6 +98,14 @@ impl Shell {
             .fold(false, |moved, changed| moved | changed)
     }
 
+    /// As [`Self::activate_index`], with no slide: the Takeover puts the user on the
+    /// workspace that takes the agent's windows where the agent workspace was.
+    pub fn jump_to_index(&mut self, output: OutputId, index: usize) -> bool {
+        self.each_linked_monitor(output, |monitor| monitor.jump_to(index))
+            .into_iter()
+            .fold(false, |moved, changed| moved | changed)
+    }
+
     /// Switches the window's monitor to the workspace it lives on.
     pub fn switch_to_workspace_of(&mut self, id: WindowId) -> bool {
         let Some((output, index)) = self.location(id).and_then(|location| {

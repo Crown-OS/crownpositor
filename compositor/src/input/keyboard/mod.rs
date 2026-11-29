@@ -165,6 +165,23 @@ impl State {
                             ));
                         }
 
+                        // A watched agent workspace takes the keyboard too: the
+                        // shortcuts still work, Escape leaves it, and no client
+                        // hears a key.
+                        if !bypass && state.focused_agent_view().is_some() {
+                            state.input.intercepted.insert(handle.raw_code());
+                            if handle.modified_syms().contains(&Keysym::Escape) {
+                                return FilterResult::Intercept(Action::LeaveAgentWorkspace);
+                            }
+                            return FilterResult::Intercept(
+                                state
+                                    .input
+                                    .bindings
+                                    .lookup(modifiers, &handle)
+                                    .unwrap_or(Action::None),
+                            );
+                        }
+
                         if bypass {
                             return FilterResult::Forward;
                         }

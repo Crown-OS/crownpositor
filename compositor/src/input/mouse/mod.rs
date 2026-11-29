@@ -128,6 +128,7 @@ impl State {
         if self.overview_motion(location)
             || self.window_control_motion(location)
             || self.mode_owns_input()
+            || self.agent_view_motion(location)
         {
             self.queue_redraw_at(previous);
             self.queue_redraw_at(location);
@@ -234,6 +235,9 @@ impl State {
                 ButtonState::Released => self.overview_release(at) || self.window_control_click(at),
             };
             if taken || self.mode_owns_input() {
+                return;
+            }
+            if self.agent_view_button(at, state == ButtonState::Pressed) {
                 return;
             }
         }

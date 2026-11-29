@@ -400,6 +400,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "lockscreen",
+ "motion",
  "parking_lot",
  "protocols",
  "regex",

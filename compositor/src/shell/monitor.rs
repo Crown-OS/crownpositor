@@ -14,6 +14,7 @@ use spacecontrol::animations::spring::SpringProfile;
 use crate::{
     color::output::OutputColor,
     layout::{Gaps, WorkspaceMode},
+    shell::agent_view::{AgentView, ControlGlow},
     shell::{chosen_placement::ChosenPlacement, output_kind::OutputKind},
     shell::{overview::SpaceControl, windowcontrol::WindowControl},
     shell::{
@@ -173,6 +174,12 @@ pub struct Monitor {
     /// The Alt+Tab strip, risen over this output's active workspace.
     window_control: WindowControl,
     color: OutputColor,
+    /// An agent workspace the user watches here, or the Takeover leaving it.
+    agent_view: Option<AgentView>,
+    /// The glow while an agent acts on a window on this monitor.
+    control_glow: Option<ControlGlow>,
+    /// How many agent workspace tiles Space Control shows after the previews.
+    agent_tile_count: usize,
 }
 
 impl Monitor {
@@ -205,6 +212,9 @@ impl Monitor {
             spacecontrol: SpaceControl::new(),
             window_control: WindowControl::default(),
             color: OutputColor::new(hdr_capable),
+            agent_view: None,
+            control_glow: None,
+            agent_tile_count: 0,
         };
         monitor.add_workspace();
         monitor
@@ -432,6 +442,64 @@ impl Monitor {
         let result = act(&mut overview, self);
         self.spacecontrol = overview;
         result
+    }
+
+    pub fn agent_view(&self) -> Option<&AgentView> {
+        self.agent_view.as_ref()
+    }
+
+    pub fn agent_view_mut(&mut self) -> Option<&mut AgentView> {
+        self.agent_view.as_mut()
+    }
+
+    pub fn set_agent_view(&mut self, view: Option<AgentView>) {
+        self.agent_view = view;
+    }
+
+    /// The agent output shown in place of this monitor's own workspace.
+    pub fn watched_agent_output(&self) -> Option<OutputId> {
+        self.agent_view.as_ref().and_then(AgentView::agent_output)
+    }
+
+    pub fn agent_tile_count(&self) -> usize {
+        self.agent_tile_count
+    }
+
+    pub(super) fn set_agent_tile_count(&mut self, count: usize) {
+        self.agent_tile_count = count;
+    }
+
+    pub fn control_glow(&self) -> Option<&ControlGlow> {
+        self.control_glow.as_ref()
+    }
+
+    pub fn agent_acted(&mut self, color: u32) {
+        match &mut self.control_glow {
+            Some(glow) => glow.acted(color),
+            None => self.control_glow = Some(ControlGlow::new(color)),
+        }
+    }
+
+    pub(super) fn step_agent_overlays(&mut self, dt: f32) {
+        if let Some(view) = &mut self.agent_view {
+            view.step(dt);
+            if view.is_done() {
+                self.agent_view = None;
+            }
+        }
+        if let Some(glow) = &mut self.control_glow {
+            glow.step(dt);
+            if glow.is_done() {
+                self.control_glow = None;
+            }
+        }
+    }
+
+    pub(super) fn agent_overlays_animate(&self) -> bool {
+        self.agent_view
+            .as_ref()
+            .is_some_and(AgentView::is_animating)
+            || self.control_glow.is_some()
     }
 
     pub fn window_control(&self) -> &WindowControl {
@@ -757,6 +825,13 @@ impl Monitor {
         self.commit(index)
     }
 
+    /// Shows the workspace at `index` at once, with no slide.
+    pub(super) fn jump_to(&mut self, index: usize) -> bool {
+        let index = index.min(self.workspaces.len().saturating_sub(1));
+        self.switch.snap_to(index);
+        self.commit(index)
+    }
+
     /// Moves the model onto `index`, leaving the viewport alone — the caller
     /// has already aimed it, and a swipe's whole point is that its release
     /// velocity survives this step.
@@ -906,6 +981,9 @@ mod tests {
             spacecontrol: SpaceControl::new(),
             window_control: WindowControl::default(),
             color: OutputColor::new(false),
+            agent_view: None,
+            control_glow: None,
+            agent_tile_count: 0,
         };
         for _ in 0..workspaces {
             monitor.workspaces.push(Workspace::new(

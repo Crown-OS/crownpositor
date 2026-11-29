@@ -22,7 +22,7 @@ pub use crownos_protocols::agent_cursor::v1::server::crownos_agent_cursor_v1::{
 pub use dispatch::AgentCursorDispatch;
 
 /// The protocol version this module speaks.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_NAME_LEN: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +41,15 @@ pub struct CursorFrame {
     pub time_ms: u32,
 }
 
+/// Where a new cursor works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorPlace<'a> {
+    /// The shared agent workspace, for clients of version 1.
+    Shared { name: &'a str, color: u32 },
+    /// The agent workspace with this identifier, which gives the name and the colour.
+    Workspace(&'a str),
+}
+
 /// Why a cursor could not be created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateCursorError {
@@ -56,8 +65,7 @@ pub trait AgentCursorHandler {
     fn create_agent_cursor(
         &mut self,
         cursor: AgentCursor,
-        name: &str,
-        color: u32,
+        place: CursorPlace<'_>,
     ) -> Result<String, CreateCursorError>;
     fn agent_cursor_frame(&mut self, cursor: &AgentCursor, frame: CursorFrame);
     fn agent_cursor_focus(&mut self, cursor: &AgentCursor, identifier: &str);
@@ -174,6 +182,23 @@ impl AgentCursorState {
         let (gone, kept) = std::mem::take(&mut self.cursors)
             .into_iter()
             .partition(|cursor| cursor.0.client().is_some_and(|client| revoked(&client)));
+        self.cursors = kept;
+        for cursor in &gone {
+            cursor.revoked(reason);
+        }
+        gone
+    }
+
+    /// Tells the cursors that `select` picks that they are gone, and forgets them; the
+    /// compositor tears down their seats itself.
+    pub fn revoke_cursors(
+        &mut self,
+        mut select: impl FnMut(&AgentCursor) -> bool,
+        reason: RevokeReason,
+    ) -> Vec<AgentCursor> {
+        let (gone, kept) = std::mem::take(&mut self.cursors)
+            .into_iter()
+            .partition(|cursor| select(cursor));
         self.cursors = kept;
         for cursor in &gone {
             cursor.revoked(reason);

@@ -12,7 +12,7 @@ use wayland_server::{
 
 use super::{
     AgentCursor, AgentCursorGlobalData, AgentCursorHandler, AgentCursorState, CreateCursorError,
-    CursorData, CursorEvent, CursorFrame, RevokeReason, is_valid_name,
+    CursorData, CursorEvent, CursorFrame, CursorPlace, RevokeReason, is_valid_name,
 };
 
 /// The bounds every impl in this module shares, named once.
@@ -65,14 +65,22 @@ impl<D: AgentCursorDispatch> Dispatch<CrownosAgentCursorManagerV1, (), D> for Ag
     ) {
         use crownos_agent_cursor_manager_v1::{Error, Request};
 
-        let Request::CreateCursor { id, name, color } = request else {
-            return;
+        let (id, workspace, name, color) = match request {
+            Request::CreateCursor { id, name, color } => {
+                if !is_valid_name(&name) {
+                    return manager.post_error(Error::InvalidName, "invalid cursor name");
+                }
+                (id, None, name, color)
+            }
+            Request::CreateCursorIn { id, workspace } => (id, Some(workspace), String::new(), 0),
+            _ => return,
         };
-        if !is_valid_name(&name) {
-            return manager.post_error(Error::InvalidName, "invalid cursor name");
-        }
+        let place = match &workspace {
+            Some(identifier) => CursorPlace::Workspace(identifier),
+            None => CursorPlace::Shared { name: &name, color },
+        };
         let cursor = AgentCursor(data_init.init(id, CursorData::default()));
-        match state.create_agent_cursor(cursor.clone(), &name, color) {
+        match state.create_agent_cursor(cursor.clone(), place) {
             Ok(seat) => {
                 state.agent_cursor_state().record(cursor.clone());
                 cursor.created(&seat);

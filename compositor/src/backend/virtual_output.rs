@@ -32,7 +32,10 @@ use crate::{
 /// Who paces a virtual output and decides when it goes away.
 pub(super) enum Owner {
     Client(VirtualOutput),
+    /// `HEADLESS-1`, the shared agent workspace.
     Compositor,
+    /// One agent's own workspace.
+    Agent,
 }
 
 struct VirtualHead {
@@ -66,11 +69,9 @@ impl VirtualOutputs {
             .map(|head| &head.output)
     }
 
-    pub(super) fn request_compositor_frame(&mut self) {
-        for head in &mut self.heads {
-            if matches!(head.owner, Owner::Compositor) {
-                head.frame_requested = true;
-            }
+    pub(super) fn request_frame(&mut self, output: &Output) {
+        if let Some(head) = self.heads.iter_mut().find(|head| head.output == *output) {
+            head.frame_requested = true;
         }
     }
 }
@@ -194,13 +195,11 @@ impl State {
         }
     }
 
-    pub(super) fn remove_compositor_owned(&mut self) {
-        if let Some(index) = self
-            .virtual_outputs
-            .heads
-            .iter()
-            .position(|head| matches!(head.owner, Owner::Compositor))
-        {
+    /// Removes a virtual output that the compositor owns.
+    pub(crate) fn remove_compositor_output(&mut self, output: &Output) {
+        if let Some(index) = self.virtual_outputs.heads.iter().position(|head| {
+            head.output == *output && matches!(head.owner, Owner::Compositor | Owner::Agent)
+        }) {
             self.remove_virtual_head(index);
         }
     }

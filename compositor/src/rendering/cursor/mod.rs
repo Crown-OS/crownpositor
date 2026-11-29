@@ -60,6 +60,7 @@ use crate::rendering::{
     surface_tree::{SurfaceElement, surface_elements},
     unstretched::Unstretched,
 };
+use crate::utils::id::OutputId;
 
 /// Matches the X11/GTK default, and the size every theme ships.
 const DEFAULT_SIZE: u32 = 24;
@@ -119,6 +120,15 @@ struct Animation {
     since: Instant,
     wake: Option<Ping>,
     due: Option<Instant>,
+}
+
+/// The agent output a monitor shows in place of its own workspace: the agents' cursors there
+/// are drawn as if that output were this monitor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchedAgents {
+    pub output: OutputId,
+    pub origin: Point<i32, Logical>,
+    pub alpha: f32,
 }
 
 impl Cursor {
@@ -308,6 +318,7 @@ impl Cursor {
         output_location: Point<i32, Logical>,
         pointer: Point<f64, Logical>,
         scale: Scale<f64>,
+        watched: Option<WatchedAgents>,
     ) where
         R: Renderer + ImportAll + ImportMem,
         R::TextureId: Send + Clone + 'static,
@@ -321,8 +332,14 @@ impl Cursor {
         self.render_pointer(elements, renderer, local, scale);
         self.render_drag_icon(elements, renderer, local, scale);
         for agent in &mut self.agents {
-            let local = agent.position - output_location.to_f64();
-            agent.render(elements, renderer, local, scale);
+            let (origin, alpha) = match watched {
+                Some(watched) if agent.output == Some(watched.output) => {
+                    (watched.origin, watched.alpha)
+                }
+                _ => (output_location, 1.0),
+            };
+            let local = agent.position - origin.to_f64();
+            agent.render(elements, renderer, local, scale, alpha);
         }
     }
 

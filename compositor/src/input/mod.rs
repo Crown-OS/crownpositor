@@ -66,6 +66,9 @@ impl State {
             | InputEvent::GestureHoldBegin { .. }
             | InputEvent::GestureHoldEnd { .. }
                 if self.mode_owns_input() => {}
+            // A watched agent workspace is a picture with one button on it.
+            InputEvent::PointerAxis { .. }
+                if self.pointer_over_agent_view(self.input.pointer_location) => {}
             InputEvent::Keyboard { event, .. } => self.on_keyboard_key::<I>(event),
             // Relative motion is what libinput produces; without this arm a DRM
             // session has no pointer at all.

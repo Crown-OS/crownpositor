@@ -9,11 +9,12 @@
 //! every hover. That is why the dim is the backdrop's tint rather than a quad.
 //!
 //! 1. The window the pointer carries.
-//! 2. The workspace bar: each preview with its '×', windows, card and label,
-//!    the dragged one first; then the '+' tile.
+//! 2. The agent workspace tiles, then the workspace bar: each preview with its
+//!    '×', windows, card and label, the dragged one first; then the '+' tile.
 //! 3. The grid of windows flying to or from the desktop.
 //! 4. The backdrop: the wallpaper blurred and dimmed, then the zoomed wallpaper.
 
+mod agent_tiles;
 mod backdrop;
 mod bar;
 mod thumbnail;
@@ -25,12 +26,15 @@ use smithay::{
 
 use crate::{
     rendering::{Elements, FrameStyle, decorate::TileDecorator, painter::Painter},
-    shell::monitor::Monitor,
+    shell::{Shell, monitor::Monitor},
 };
+
+pub use agent_tiles::resume_button;
 
 /// Appends everything the overview draws on this output.
 pub fn overview_elements<R, D>(
     elements: &mut Elements<R, D>,
+    shell: &Shell,
     monitor: &Monitor,
     renderer: &mut R,
     decorator: &mut D,
@@ -43,6 +47,7 @@ pub fn overview_elements<R, D>(
 {
     let mut painter = Painter::new(elements, renderer, decorator, scale, style);
     painter.carried(monitor);
+    painter.agent_tiles(monitor, shell);
     painter.bar(monitor);
     painter.grid(monitor);
     painter.backdrop(monitor);

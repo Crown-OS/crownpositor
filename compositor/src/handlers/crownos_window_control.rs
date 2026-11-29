@@ -18,7 +18,7 @@ use wayland_server::{delegate_dispatch, delegate_global_dispatch};
 use crate::{
     handlers::ext_workspace::{workspace_by_identifier, workspace_identifier},
     shell::Location,
-    state::State,
+    state::{State, agent_workspaces::parse_identifier},
     utils::id::WindowId,
 };
 
@@ -48,6 +48,16 @@ impl WindowControlHandler for State {
 
     fn move_window_to_workspace(&mut self, key: WindowKey, workspace: &str) {
         let id = WindowId::from_raw(key);
+        if let Some(number) = parse_identifier(workspace) {
+            let Some(to) = self.agent_workspace_location(number) else {
+                return;
+            };
+            tracing::info!(target: AUDIT, %id, workspace, "move to agent workspace");
+            if self.shell.move_tile(id, to) {
+                self.settle_shell();
+            }
+            return;
+        }
         let Some(workspace) = workspace_by_identifier(&self.shell, workspace) else {
             return;
         };

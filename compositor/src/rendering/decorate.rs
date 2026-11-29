@@ -291,6 +291,17 @@ where
         None
     }
 
+    /// The edge glow of a screen an agent controls. `None` — the default — leaves the screen
+    /// without one.
+    fn agent_glow(
+        &mut self,
+        renderer: &mut R,
+        glow: crate::rendering::decoration::GlowRequest,
+    ) -> Option<Self::Element> {
+        let _ = (renderer, glow);
+        None
+    }
+
     /// A compositor-drawn sprite blurred by `radius` texels. `None` — the
     /// default — lets the caller draw it sharp.
     fn blurred_sprite(

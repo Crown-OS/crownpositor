@@ -1,6 +1,7 @@
 //! The seats behind `crownos_agent_cursor_v1`: one pointer and keyboard per
-//! agent, confined to the agent workspace's output, drawn as a named cursor.
-//! How a seat is driven is [`crate::state::driven_seat`]'s.
+//! agent, confined to the output of its agent workspace (or the shared
+//! `HEADLESS-1` for version 1 clients), drawn as a named cursor. How a seat is
+//! driven is [`crate::state::driven_seat`]'s.
 
 use protocols::crownos_agent_cursor::{AgentCursor, CreateCursorError, CursorFrame, RevokeReason};
 use smithay::utils::SERIAL_COUNTER;
@@ -9,19 +10,24 @@ use crate::{
     rendering::{cursor::AgentOverlay, decoration::label::Label},
     state::{
         State,
+        agent_workspaces::palette,
         driven_seat::{Confinement, DrivenSeat},
     },
+    utils::id::OutputId,
 };
 
 const AUDIT: &str = "crownpositor::audit::agent_cursor";
 /// More agents than this share a desktop badly whatever the compositor does.
 const MAX_AGENTS: usize = 8;
-const LABEL_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const LIGHT_INK: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const DARK_INK: [f32; 4] = [0.016, 0.016, 0.016, 1.0];
 
 pub struct AgentSeat {
     cursor: AgentCursor,
     driven: DrivenSeat,
     name: String,
+    /// The agent workspace's output; `None` for the shared `HEADLESS-1`.
+    output: Option<OutputId>,
 }
 
 #[derive(Default)]
@@ -46,6 +52,7 @@ impl State {
         cursor: AgentCursor,
         name: &str,
         color: u32,
+        output: Option<OutputId>,
     ) -> Result<String, CreateCursorError> {
         if self.agent_seats.seats.len() >= MAX_AGENTS {
             return Err(CreateCursorError::TooMany);
@@ -53,28 +60,31 @@ impl State {
         if self.shell.is_locked() {
             return Err(CreateCursorError::Refused);
         }
+        let output = match output {
+            Some(output) => Some(output),
+            None => {
+                self.headless_location().ok_or(CreateCursorError::Refused)?;
+                None
+            }
+        };
         let confinement = self
-            .headless_location()
-            .and_then(|location| self.shell.monitor_by_id(location.output))
-            .map(|monitor| Confinement {
-                output: monitor.id(),
-                bounds: monitor.geometry(),
-            })
+            .agent_confinement(output)
             .ok_or(CreateCursorError::Refused)?;
         self.agent_seats.created += 1;
         let seat_name = format!("agent-{}", self.agent_seats.created);
         let driven = self
             .new_driven_seat(&seat_name, confinement)
             .ok_or(CreateCursorError::Refused)?;
-        let labels = self.agent_labels(name);
+        let labels = self.agent_labels(name, color);
         self.input
             .cursor
             .agents
-            .push(AgentOverlay::new(driven.position, color, labels));
+            .push(AgentOverlay::new(driven.position, output, color, labels));
         self.agent_seats.seats.push(AgentSeat {
             cursor,
             driven,
             name: name.to_owned(),
+            output,
         });
         tracing::info!(target: AUDIT, agent = name, seat = %seat_name, "agent cursor created");
         self.queue_redraw();
@@ -82,7 +92,12 @@ impl State {
     }
 
     /// The agent's name rasterised at every output's scale.
-    fn agent_labels(&mut self, name: &str) -> Vec<(f64, Label)> {
+    fn agent_labels(&mut self, name: &str, color: u32) -> Vec<(f64, Label)> {
+        let ink = if palette::wants_dark_ink(color) {
+            DARK_INK
+        } else {
+            LIGHT_INK
+        };
         let scales: Vec<f64> = self
             .shell
             .monitors()
@@ -93,18 +108,22 @@ impl State {
             .into_iter()
             .filter_map(|scale| {
                 self.text
-                    .label(name, scale, LABEL_COLOR, true)
+                    .label(name, scale, ink, true)
                     .cloned()
                     .map(|label| (scale, label))
             })
             .collect()
     }
 
-    fn agent_confinement(&self) -> Option<Confinement> {
-        let output = self.agent_output_id()?;
-        let monitor = self.shell.monitor_by_id(output)?;
+    fn agent_confinement(&self, output: Option<OutputId>) -> Option<Confinement> {
+        let monitor = match output {
+            Some(output) => self.shell.monitor_by_id(output)?,
+            None => self
+                .shell
+                .monitor(self.virtual_outputs.compositor_owned()?)?,
+        };
         Some(Confinement {
-            output,
+            output: monitor.id(),
             bounds: monitor.geometry(),
         })
     }
@@ -113,7 +132,7 @@ impl State {
         let Some(index) = self.agent_seats.index_of(cursor) else {
             return;
         };
-        let Some(confinement) = self.agent_confinement() else {
+        let Some(confinement) = self.agent_confinement(self.agent_seats.seats[index].output) else {
             return;
         };
         let mut agent = self.agent_seats.seats.remove(index);
@@ -144,7 +163,7 @@ impl State {
         let Some(id) = self.wayland.foreign_toplevels.window(identifier) else {
             return;
         };
-        let Some(confinement) = self.agent_confinement() else {
+        let Some(confinement) = self.agent_confinement(self.agent_seats.seats[index].output) else {
             return;
         };
         let mut agent = self.agent_seats.seats.remove(index);
@@ -189,6 +208,22 @@ impl State {
             .wayland
             .agent_cursor_state
             .revoke_where(revoked, reason);
+        for cursor in &cursors {
+            self.destroy_agent_seat(cursor);
+        }
+    }
+
+    /// Takes away the seats of the agents that work on `output`, as a takeover does.
+    pub fn revoke_agent_seats_on(&mut self, output: OutputId, reason: RevokeReason) {
+        let seats = &self.agent_seats.seats;
+        let cursors = self.wayland.agent_cursor_state.revoke_cursors(
+            |cursor| {
+                seats
+                    .iter()
+                    .any(|seat| seat.cursor == *cursor && seat.output == Some(output))
+            },
+            reason,
+        );
         for cursor in &cursors {
             self.destroy_agent_seat(cursor);
         }
