@@ -9,8 +9,9 @@ use crownos_protocols::agent_cursor::v1::server::{
 };
 use protocols::crownos_agent_cursor::{
     AgentCursor, AgentCursorGlobalData, AgentCursorHandler, AgentCursorState, CreateCursorError,
-    CursorData, CursorFrame,
+    CursorData, CursorFrame, CursorPlace,
 };
+use protocols::crownos_agent_workspace::WorkspaceState;
 use wayland_server::{delegate_dispatch, delegate_global_dispatch};
 
 use crate::state::State;
@@ -28,8 +29,7 @@ impl AgentCursorHandler for State {
     fn create_agent_cursor(
         &mut self,
         cursor: AgentCursor,
-        name: &str,
-        color: u32,
+        place: CursorPlace<'_>,
     ) -> Result<String, CreateCursorError> {
         let allowed = cursor.client().is_some_and(|client| {
             may_drive_agents(
@@ -43,7 +43,29 @@ impl AgentCursorHandler for State {
             tracing::warn!(target: AUDIT, "refused an agent cursor: the client has no agent cursor grant");
             return Err(CreateCursorError::Refused);
         }
-        self.create_agent_seat(cursor, name, color)
+        match place {
+            CursorPlace::Shared { name, color } => {
+                self.create_agent_seat(cursor, name, color, None)
+            }
+            CursorPlace::Workspace(identifier) => {
+                let entry = self
+                    .agent_workspaces
+                    .by_identifier(identifier)
+                    .filter(|entry| entry.state() != WorkspaceState::Paused)
+                    .filter(|entry| {
+                        let owner = entry.owner.as_ref().and_then(|owner| owner.client());
+                        owner.is_some() && owner == cursor.client()
+                    })
+                    .ok_or(CreateCursorError::Refused)?;
+                let (name, color) = (entry.agent.clone(), entry.color);
+                let output = entry
+                    .output()
+                    .and_then(|output| self.shell.monitor(output))
+                    .map(|monitor| monitor.id())
+                    .ok_or(CreateCursorError::Refused)?;
+                self.create_agent_seat(cursor, &name, color, Some(output))
+            }
+        }
     }
 
     fn agent_cursor_frame(&mut self, cursor: &AgentCursor, frame: CursorFrame) {

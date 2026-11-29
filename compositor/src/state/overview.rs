@@ -61,6 +61,9 @@ impl State {
         let Some((id, local)) = self.shell.overview_under(at) else {
             return false;
         };
+        if self.agent_tile_press(id, local) {
+            return true;
+        }
         if let Some(monitor) = self.shell.monitor_by_id_mut(id) {
             monitor.spacecontrol_mut().press(local);
             self.queue_redraw();
@@ -74,6 +77,9 @@ impl State {
         let Some((id, local)) = self.shell.overview_under(at) else {
             return false;
         };
+        if self.agent_tile_release(id, local) {
+            return true;
+        }
         let Some(monitor) = self.shell.monitor_by_id_mut(id) else {
             return false;
         };

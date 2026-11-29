@@ -42,6 +42,8 @@ pub struct SpaceControl {
     bar: Vec<Slot>,
     /// The '+' tile after the last preview.
     add: Option<Slot>,
+    /// One tile for each agent workspace, between the previews and the '+' tile.
+    agent_slots: Vec<Slot>,
     /// Scratch for the solver, kept so a relayout allocates nothing.
     sizes: Vec<Size<i32, Logical>>,
     canvas: Canvas,
@@ -82,6 +84,7 @@ impl SpaceControl {
             active: 0,
             bar: Vec::new(),
             add: None,
+            agent_slots: Vec::new(),
             sizes: Vec::new(),
             canvas: Canvas::whole(Rectangle::default()),
             fingerprint: Fingerprint::default(),
@@ -121,6 +124,24 @@ impl SpaceControl {
 
     pub fn bar(&self) -> &[Slot] {
         &self.bar
+    }
+
+    /// Agent workspace tile `index`'s box where it is drawn this frame.
+    pub fn agent_tile(&self, index: usize) -> Option<Slot> {
+        let slot = *self.agent_slots.get(index)?;
+        let climb = scene::climb(self.canvas, &self.metrics, self.overview.bar());
+        Some(Slot {
+            thumb: scene::shown(slot.thumb, climb, 0.0, &self.metrics),
+            label: Rectangle::new(slot.label.loc + Point::from((0.0, climb)), slot.label.size),
+        })
+    }
+
+    /// The agent workspace tile under `local`, by its index.
+    pub fn agent_tile_at(&self, local: Point<f64, Logical>) -> Option<usize> {
+        (0..self.agent_slots.len()).find(|index| {
+            self.agent_tile(*index)
+                .is_some_and(|slot| slot.thumb.contains(local))
+        })
     }
 
     /// The '+' tile's box in the bar, before the bar's climb.

@@ -134,6 +134,13 @@ pub enum Action {
 
     OpenWorkspaceView,
     CloseWorkspaceView,
+
+    /// Shows the agent workspace with this number, counted from 1 in Space Control order.
+    AgentWorkspace(usize),
+    /// Takes over the agent workspace the focused monitor shows.
+    TakeOverAgentWorkspace,
+    /// Takes the focused monitor back from the agent workspace it shows.
+    LeaveAgentWorkspace,
     /// One chord for both, the way a dedicated mission-control key behaves.
     ToggleWorkspaceView,
 
@@ -258,6 +265,15 @@ impl FromStr for Action {
             "close-menu" => Ok(Self::CloseMenu),
 
             "open-workspace-view" => Ok(Self::OpenWorkspaceView),
+            "agent-workspace" => {
+                let argument = arg("number", parts)?;
+                match argument.parse::<usize>() {
+                    Ok(number) if number >= 1 => Ok(Self::AgentWorkspace(number)),
+                    _ => Err(ParseActionError::bad_argument("number", &argument)),
+                }
+            }
+            "take-over-agent-workspace" => Ok(Self::TakeOverAgentWorkspace),
+            "leave-agent-workspace" => Ok(Self::LeaveAgentWorkspace),
             "close-workspace-view" => Ok(Self::CloseWorkspaceView),
             "toggle-workspace-view" => Ok(Self::ToggleWorkspaceView),
             "window-control-next" => Ok(Self::WindowControlNext),
@@ -319,6 +335,11 @@ mod tests {
         assert_eq!(parse("close-window"), Action::CloseWindow);
         assert_eq!(parse("toggle-fullscreen"), Action::ToggleFullscreen);
         assert_eq!(parse("create-workspace"), Action::CreateWorkspace);
+        assert_eq!(parse("agent-workspace 2"), Action::AgentWorkspace(2));
+        assert_eq!(
+            parse("take-over-agent-workspace"),
+            Action::TakeOverAgentWorkspace
+        );
         assert_eq!(parse("remove-workspace"), Action::RemoveWorkspace);
     }
 

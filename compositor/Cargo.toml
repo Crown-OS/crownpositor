@@ -29,6 +29,7 @@ depthcut = { path = "../depthcut" }
 lockscreen = { path = "../lockscreen", features = ["pam"] }
 crownplugin-view = { path = "../../crownos-plugins/view" }
 protocols = { path = "../protocols" }
+motion = { path = "../../crownui/motion" }
 spacecontrol = { path = "../spacecontrol" }
 windowcontrol = { path = "../windowcontrol" }
 crownpositor-control = { path = "../control" }
@@ -113,3 +114,6 @@ name = "secret_input_probe"
 
 [[example]]
 name = "consent_dialog_probe"
+
+[[example]]
+name = "agent_workspace_probe"

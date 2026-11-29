@@ -33,7 +33,9 @@ use crate::{
         decorate::{
             Backdrop, Cropped, Flood, Flooding, Glaze, Glazing, GlyphDraw, Shadow, TileDecorator,
         },
-        decoration::{Border, GlassShadow, TitleBar, TitleBarParams, WindowDecoration},
+        decoration::{
+            AgentGlow, Border, GlassShadow, GlowRequest, TitleBar, TitleBarParams, WindowDecoration,
+        },
         flood::Flooded,
         framebuffer::FramebufferSpace,
         glazed::{Clip, Glazed},
@@ -233,6 +235,7 @@ smithay::backend::renderer::element::render_elements! {
     Backdrop = BlurBackdrop,
     TitleBar = TitleBar,
     Border = WindowDecoration,
+    AgentGlow = AgentGlow,
     Shadow = GlassShadow,
     Warp = WarpElement,
     Sprite = ShadedSprite<Sprite<R>>,
@@ -398,6 +401,10 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
 
     fn border(&mut self, renderer: &mut R, border: Border) -> Option<Self::Element> {
         WindowDecoration::new(renderer.gles(), border).map(Decorated::Border)
+    }
+
+    fn agent_glow(&mut self, renderer: &mut R, glow: GlowRequest) -> Option<Self::Element> {
+        AgentGlow::new(renderer.gles(), glow).map(Decorated::AgentGlow)
     }
 
     fn warp(&mut self, renderer: &mut R, request: WarpRequest<'_, '_>) -> Option<Self::Element> {

@@ -1,7 +1,8 @@
 //! The output behind `WORKSPACE=headless`: a compositor-owned virtual
 //! output nobody can see or reach, ticking its own frame clock so the windows
 //! on it keep drawing at full rate. Created on first use, and taken down once
-//! it has stayed empty for a while.
+//! it has stayed empty for a while. Agents with a workspace of their own use
+//! [`super::agent_output`] instead.
 
 use std::time::{Duration, Instant};
 
@@ -17,14 +18,14 @@ use crate::{
 };
 
 /// Outside the `VIRTUAL-` namespace, so no client can take the name first.
-const NAME: &str = "HEADLESS-1";
+pub const NAME: &str = "HEADLESS-1";
 const WIDTH: i32 = 3840;
 const HEIGHT: i32 = 2160;
 const REFRESH_MHZ: u32 = 60_000;
 const SCALE_120: u32 = 120;
 /// Long enough to survive an app restarting, so its layer clients are not
 /// torn down and rebuilt in between.
-const LINGER: Duration = Duration::from_secs(10);
+pub const LINGER: Duration = Duration::from_secs(10);
 
 impl State {
     /// Where a headless window maps, bringing the output up if it is not.
@@ -49,34 +50,52 @@ impl State {
             }
         };
         let output = self.add_virtual_head(Owner::Compositor, NAME, mode, Presence::Hidden)?;
-        self.pace_headless(refresh_interval(mode));
+        let mut empty_since: Option<Instant> = None;
+        self.pace_compositor_output(
+            output.clone(),
+            refresh_interval(mode),
+            move |state, output, deadline| {
+                if !state.is_output_empty(output) {
+                    empty_since = None;
+                    return true;
+                }
+                deadline.duration_since(*empty_since.get_or_insert(deadline)) < LINGER
+            },
+        );
         Some(output)
     }
 
-    fn pace_headless(&mut self, interval: Duration) {
-        let mut empty_since: Option<Instant> = None;
+    /// Ticks the frame clock of a compositor-owned output each `interval` while `keep` says
+    /// so, and then removes the output.
+    pub(super) fn pace_compositor_output(
+        &mut self,
+        output: Output,
+        interval: Duration,
+        mut keep: impl FnMut(&mut State, &Output, Instant) -> bool + 'static,
+    ) {
+        let name = output.name();
         let paced = self.common.event_loop_handle.insert_source(
             Timer::from_duration(interval),
             move |deadline, _, state| {
-                if !state.headless_is_empty() {
-                    empty_since = None;
-                } else if deadline.duration_since(*empty_since.get_or_insert(deadline)) >= LINGER {
-                    state.remove_compositor_owned();
+                if state.shell.monitor(&output).is_none() {
                     return TimeoutAction::Drop;
                 }
-                state.virtual_outputs.request_compositor_frame();
-                TimeoutAction::ToDuration(interval)
+                if !keep(state, &output, deadline) {
+                    state.remove_compositor_output(&output);
+                    return TimeoutAction::Drop;
+                }
+                state.virtual_outputs.request_frame(&output);
+                TimeoutAction::ToDuration(state.compositor_output_interval(&output, interval))
             },
         );
         if let Err(error) = paced {
-            tracing::warn!(%error, "the headless output has no frame clock");
+            tracing::warn!(%error, output = name, "the output has no frame clock");
         }
     }
 
-    fn headless_is_empty(&self) -> bool {
-        self.virtual_outputs
-            .compositor_owned()
-            .and_then(|output| self.shell.monitor(output))
+    pub(crate) fn is_output_empty(&self, output: &Output) -> bool {
+        self.shell
+            .monitor(output)
             .is_none_or(|monitor| monitor.workspaces().iter().all(Workspace::is_empty))
     }
 }

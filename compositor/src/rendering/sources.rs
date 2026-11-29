@@ -31,7 +31,7 @@ impl CursorOverlay<'_> {
         D: TileDecorator<R>,
     {
         self.cursor
-            .render(elements, renderer, self.origin, self.pointer, scale);
+            .render(elements, renderer, self.origin, self.pointer, scale, None);
     }
 }
 

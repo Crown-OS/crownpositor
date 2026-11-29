@@ -1,6 +1,7 @@
 //! `WORKSPACE` in a client's environment picks where its windows map:
 //! a workspace number on the focused monitor, `headless` for the hidden
-//! output, or `output:NAME` for one output by its full name. An agent sets it
+//! output, `agent-N` for one agent's own workspace, or `output:NAME` for one
+//! output by its full name. An agent sets it
 //! once and everything it launches stays out of the way; a remote desktop
 //! guest's app fills the output streamed to the guest.
 
@@ -10,7 +11,7 @@ use smithay::reexports::wayland_server::{Resource, protocol::wl_surface::WlSurfa
 
 use crate::{
     shell::{Location, workspace_scope::MAX_WORKSPACES},
-    state::State,
+    state::{State, agent_workspaces::parse_identifier},
     utils::process_env,
 };
 
@@ -22,13 +23,15 @@ pub enum LaunchTarget {
     /// Zero-based, though the variable counts from one like the shortcuts do.
     Workspace(usize),
     Headless,
+    /// The workspace of one agent, `agent-N`.
+    Agent(u32),
     /// The active workspace of the output with this full name, filled by the window.
     Output(String),
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LaunchTargetError {
-    #[error("expected a workspace number, `headless` or `output:NAME`, got {0:?}")]
+    #[error("expected a workspace number, `headless`, `agent-N` or `output:NAME`, got {0:?}")]
     Unknown(String),
     #[error("workspace {0} is outside 1..={MAX_WORKSPACES}")]
     OutOfRange(usize),
@@ -40,6 +43,9 @@ impl FromStr for LaunchTarget {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value.eq_ignore_ascii_case("headless") {
             return Ok(Self::Headless);
+        }
+        if let Some(number) = parse_identifier(value) {
+            return Ok(Self::Agent(number));
         }
         if let Some(name) = value.strip_prefix(OUTPUT_PREFIX)
             && !name.is_empty()
@@ -82,6 +88,7 @@ impl State {
                 })
             }
             LaunchTarget::Headless => self.headless_location(),
+            LaunchTarget::Agent(number) => self.agent_workspace_location(*number),
             LaunchTarget::Workspace(index) => {
                 let output = self.shell.focused_monitor()?.id();
                 Some(Location {
@@ -107,6 +114,11 @@ mod tests {
     fn headless_ignores_case() {
         assert_eq!("headless".parse(), Ok(LaunchTarget::Headless));
         assert_eq!("Headless".parse(), Ok(LaunchTarget::Headless));
+    }
+
+    #[test]
+    fn agents_are_numbered() {
+        assert_eq!("agent-3".parse(), Ok(LaunchTarget::Agent(3)));
     }
 
     #[test]

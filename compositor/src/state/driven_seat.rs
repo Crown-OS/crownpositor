@@ -42,6 +42,8 @@ pub struct Confinement {
 
 pub struct DrivenSeat {
     pub seat: Seat<State>,
+    /// The output the seat is confined to, the only one it hit-tests.
+    pub output: OutputId,
     pub position: Point<f64, Logical>,
     pub focus: Option<WindowId>,
     held_keys: HashSet<u32>,
@@ -73,6 +75,7 @@ impl State {
         let position = bounds.loc.to_f64() + bounds.size.to_f64().downscale(2.0).to_point();
         Some(DrivenSeat {
             seat,
+            output: confinement.output,
             position,
             focus: None,
             held_keys: HashSet::new(),
@@ -160,7 +163,7 @@ impl State {
         driven.position = location;
         let under = self
             .shell
-            .pointer_focus_under(location)
+            .pointer_focus_on(driven.output, location)
             .filter(|(target, _)| !is_consent_target(target));
         pointer.motion(
             self,
@@ -199,7 +202,10 @@ impl State {
         serial: Serial,
         confinement: Confinement,
     ) {
-        let Some((id, _)) = self.shell.window_under(driven.position) else {
+        let Some((id, _)) = self
+            .shell
+            .window_under_on(confinement.output, driven.position)
+        else {
             return;
         };
         if driven.focus != Some(id) {

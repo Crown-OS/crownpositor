@@ -9,6 +9,7 @@
 //! front of the space, which is right for Overlay and Top and wrong for Bottom
 //! and Background, so a wallpaper would cover the desktop.
 
+mod agent_view;
 pub mod blur;
 pub mod color;
 pub mod corners;
@@ -35,10 +36,13 @@ pub mod shaded_sprite;
 pub mod snapshot;
 pub mod sources;
 pub mod surface_tree;
+pub mod takeover_button;
 pub mod unstretched;
 pub mod warp;
 mod windowcontrol;
 
+use crate::shell::agent_view::{AgentView, ViewFrame};
+use smithay::wayland::shell::wlr_layer::Anchor;
 use smithay::{
     backend::renderer::{
         ImportAll, ImportMem, Renderer,
@@ -60,7 +64,7 @@ use crate::utils::consent_surface::hidden_by_consent;
 use crate::{
     rendering::{
         blur::{Glass, GlassKind},
-        cursor::Cursor,
+        cursor::{Cursor, WatchedAgents},
         decorate::{Backdrop, Glaze, Glazing, Outline, Shadow, TileDecorator},
         decoration::{Border, FramePalette, TextRenderer},
         element::CrownElement,
@@ -181,12 +185,21 @@ where
 
     // First in the list is nearest the eye: the cursor is over everything,
     // fullscreen windows included.
+    let watched = monitor.agent_view().and_then(|view| {
+        let output = view.agent_output()?;
+        Some(WatchedAgents {
+            output,
+            origin: shell.monitor_by_id(output)?.geometry().loc,
+            alpha: view.frame().agent_cursor_alpha,
+        })
+    });
     cursor.render(
         &mut elements,
         renderer,
         monitor.geometry().loc,
         pointer,
         scale,
+        watched,
     );
 
     // A locked session draws the lock and nothing else, whatever mode the
@@ -208,6 +221,62 @@ where
         lock::lock_elements::<R, D>(&mut elements, &shell.session_lock, monitor, renderer, scale);
         return elements;
     }
+
+    // An agent workspace the user watches stands in for this monitor's own:
+    // its windows over the wallpaper, under the backdrop, the glow and the
+    // Takeover button, with no bar and no dock. Space Control, when open,
+    // still draws over it.
+    let overview_open = monitor.spacecontrol().is_visible();
+    let view = monitor.agent_view().filter(|_| !overview_open);
+    if let Some(view) = view {
+        agent_view::agent_view_elements(
+            &mut elements,
+            monitor,
+            view,
+            renderer,
+            decorator,
+            scale,
+            style,
+        );
+        if let Some(agent) = view
+            .agent_output()
+            .and_then(|output| shell.monitor_by_id(output))
+        {
+            let workspace = agent.active();
+            let origin = Point::default();
+            popup::workspace_popup_elements(
+                &mut elements,
+                workspace,
+                renderer,
+                decorator,
+                scale,
+                origin,
+            );
+            workspace_window_elements(
+                &mut elements,
+                shell,
+                workspace,
+                renderer,
+                decorator,
+                scale,
+                origin,
+                style,
+                Stacking::All,
+            );
+            layer_elements(
+                &mut elements,
+                monitor,
+                renderer,
+                decorator,
+                scale,
+                &[Layer::Bottom, Layer::Background],
+            );
+            return elements;
+        }
+    } else if let Some(glow) = monitor.control_glow().filter(|_| !overview_open) {
+        agent_view::control_glow_elements(&mut elements, monitor, glow, renderer, decorator, scale);
+    }
+    let reveal = view.map(AgentView::frame);
 
     // A settled fullscreen window is all there is to see. Panels and
     // notifications stay hidden, so its buffer can go straight to a plane;
@@ -254,13 +323,14 @@ where
         }
     }
 
-    layer_elements(
+    revealed_layer_elements(
         &mut elements,
         monitor,
         renderer,
         decorator,
         scale,
         &[Layer::Overlay],
+        reveal.as_ref(),
     );
     // A window lifting its icon out of a dock is drawn over it, so the icon
     // leaves the dock instead of sliding under its glass.
@@ -279,13 +349,14 @@ where
             );
         }
     }
-    layer_elements(
+    revealed_layer_elements(
         &mut elements,
         monitor,
         renderer,
         decorator,
         scale,
         &[Layer::Top],
+        reveal.as_ref(),
     );
 
     // Above every window, below the panels: the preview is a hint about where
@@ -304,7 +375,15 @@ where
     // windows, on their way to or from their thumbnails, so drawing both would
     // be drawing every window twice.
     if monitor.spacecontrol().is_visible() {
-        overview::overview_elements(&mut elements, monitor, renderer, decorator, scale, style);
+        overview::overview_elements(
+            &mut elements,
+            shell,
+            monitor,
+            renderer,
+            decorator,
+            scale,
+            style,
+        );
         return elements;
     }
 
@@ -1236,6 +1315,25 @@ pub(crate) fn layer_elements<R, D>(
     R::TextureId: Clone + 'static,
     D: TileDecorator<R>,
 {
+    revealed_layer_elements(elements, monitor, renderer, decorator, scale, layers, None);
+}
+
+/// [`layer_elements`] with the bar and the dock slid and faded as a Takeover brings them
+/// back: a surface anchored to the bottom edge only moves as the dock, any other as the bar.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn revealed_layer_elements<R, D>(
+    elements: &mut Elements<R, D>,
+    monitor: &Monitor,
+    renderer: &mut R,
+    decorator: &mut D,
+    scale: Scale<f64>,
+    layers: &[Layer],
+    reveal: Option<&ViewFrame>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + 'static,
+    D: TileDecorator<R>,
+{
     // A second guard for the same output deadlocks, so keep the scope tight.
     let map = layer_map_for_output(monitor.output());
 
@@ -1244,9 +1342,25 @@ pub(crate) fn layer_elements<R, D>(
             if hidden_by_consent(&map, *layer, surface) {
                 continue;
             }
-            let Some(geometry) = map.layer_geometry(surface) else {
+            let Some(mut geometry) = map.layer_geometry(surface) else {
                 continue;
             };
+            let alpha = match reveal {
+                Some(frame) => {
+                    let anchor = surface.cached_state().anchor;
+                    let dock = anchor.contains(Anchor::BOTTOM) && !anchor.contains(Anchor::TOP);
+                    let (offset, alpha) = match dock {
+                        true => (frame.dock_offset, frame.dock_alpha),
+                        false => (frame.bar_offset, frame.bar_alpha),
+                    };
+                    geometry.loc.y += offset.round() as i32;
+                    alpha
+                }
+                None => 1.0,
+            };
+            if alpha <= 0.0 {
+                continue;
+            }
             let location: Point<i32, Physical> = geometry.loc.to_physical_precise_round(scale);
             let clip = Rectangle::new(location, geometry.size.to_physical_precise_round(scale));
             let radius = blur::surface_corner_radius(surface.wl_surface(), scale.x);
@@ -1256,7 +1370,7 @@ pub(crate) fn layer_elements<R, D>(
                 surface.wl_surface(),
                 location,
                 scale,
-                1.0,
+                alpha,
                 Kind::Unspecified,
             );
 
@@ -1285,7 +1399,7 @@ pub(crate) fn layer_elements<R, D>(
                 let glazing = match (glazed, &effects) {
                     (Some(outline), Some(effects)) if lift.is_none() && cropped.id() == &own => {
                         let backdrop =
-                            glazed_backdrop(decorator, surface.wl_surface(), effects, 1.0);
+                            glazed_backdrop(decorator, surface.wl_surface(), effects, alpha);
                         let glaze = Glaze { outline, backdrop };
                         decorator.glaze(renderer, cropped, shape, corners, glaze)
                     }
@@ -1321,7 +1435,7 @@ pub(crate) fn layer_elements<R, D>(
                             wl_surface,
                             fingerprint,
                             effects,
-                            1.0,
+                            alpha,
                         );
                     }
                     lift.into_iter().for_each(out);
@@ -1340,7 +1454,7 @@ pub(crate) fn layer_elements<R, D>(
                         rect: clip,
                         radius: radius.unwrap_or(0.0),
                     },
-                    1.0,
+                    alpha,
                     decorator.glass(scale.x, GlassKind::Panel),
                     1.0,
                 ),

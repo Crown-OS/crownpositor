@@ -1,6 +1,7 @@
 //! The model: monitors own workspaces, workspaces own tiles, and the indices
 //! here are the only way to get from a surface to any of it.
 
+pub mod agent_view;
 pub mod arrangement;
 pub mod chosen_placement;
 pub mod closing;
@@ -278,6 +279,8 @@ pub struct UnmappedWindow {
 }
 
 pub struct Shell {
+    /// The agent workspaces, in the order they were made, for Space Control and the renderer.
+    agent_tiles: Vec<agent_view::AgentTile>,
     monitors: Vec<Monitor>,
     /// The monitor under the pointer.
     focused: Option<OutputId>,
@@ -352,6 +355,7 @@ pub struct Shell {
 impl Shell {
     pub fn try_new(display: &DisplayHandle, config: &Config) -> anyhow::Result<Self> {
         Ok(Self {
+            agent_tiles: Vec::new(),
             monitors: Vec::new(),
             focused: None,
             keyboard: None,
@@ -456,6 +460,80 @@ impl Shell {
         self.monitor(output).is_some()
     }
 
+    pub fn agent_tiles(&self) -> &[agent_view::AgentTile] {
+        &self.agent_tiles
+    }
+
+    pub fn set_agent_tiles(&mut self, tiles: Vec<agent_view::AgentTile>) {
+        if self.agent_tiles != tiles {
+            self.agent_tiles = tiles;
+            let count = self.agent_tiles.len();
+            for monitor in &mut self.monitors {
+                monitor.set_agent_tile_count(count);
+                if monitor.spacecontrol().is_visible() {
+                    monitor.with_spacecontrol(|space, monitor| space.resolve(monitor));
+                }
+            }
+        }
+    }
+
+    /// The monitor that shows the agent workspace on `output` right now.
+    pub fn viewer_of(&self, output: &Output) -> Option<&Monitor> {
+        let agent = self.monitor(output)?.id();
+        self.shown_monitors().find(|monitor| {
+            monitor
+                .agent_view()
+                .is_some_and(|view| view.agent_output() == Some(agent))
+        })
+    }
+
+    /// The monitor at a global logical point: any shown one, or only `scope`, which may be a
+    /// hidden agent output that a driven seat works on.
+    fn monitor_in(
+        &self,
+        scope: Option<OutputId>,
+        location: Point<f64, Logical>,
+    ) -> Option<&Monitor> {
+        match scope {
+            None => self.monitor_at(location),
+            Some(output) => self
+                .monitor_by_id(output)
+                .filter(|monitor| monitor.geometry().to_f64().contains(location)),
+        }
+    }
+
+    /// The topmost window at a global logical point.
+    pub fn window_part_under(&self, location: Point<f64, Logical>) -> Option<WindowHit> {
+        self.window_part_under_in(None, location)
+    }
+
+    /// What the pointer is over at a global logical point.
+    pub fn pointer_focus_under(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
+        self.pointer_focus_under_in(None, location)
+    }
+
+    /// [`Self::pointer_focus_under`] on one output only, for a seat confined to it.
+    pub fn pointer_focus_on(
+        &self,
+        output: OutputId,
+        location: Point<f64, Logical>,
+    ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
+        self.pointer_focus_under_in(Some(output), location)
+    }
+
+    /// The window at a point of one output, for a seat confined to it.
+    pub fn window_under_on(
+        &self,
+        output: OutputId,
+        location: Point<f64, Logical>,
+    ) -> Option<(WindowId, Point<i32, Logical>)> {
+        self.window_part_under_in(Some(output), location)
+            .map(|hit| (hit.id, hit.content_origin))
+    }
+
     /// The monitor containing a global logical point.
     pub fn monitor_at(&self, location: Point<f64, Logical>) -> Option<&Monitor> {
         self.shown_monitors()
@@ -519,6 +597,7 @@ impl Shell {
             self.gaps,
         );
         monitor.set_animation_profile(self.animation);
+        monitor.set_agent_tile_count(self.agent_tiles.len());
         self.monitors.push(monitor);
         self.refresh_identities();
         self.preferred_stale = true;
@@ -986,27 +1065,18 @@ impl Shell {
         config.window_rules.resolve(app_id, title)
     }
 
-    /// The topmost window at a global logical point, and where it sits.
-    ///
-    /// Walks the same workspaces, in the same order, that the renderer draws,
-    /// so what you click is what you see on top — including mid-switch, where
-    /// two workspaces share the output and both are shifted sideways.
-    pub fn window_under(
-        &self,
-        location: Point<f64, Logical>,
-    ) -> Option<(WindowId, Point<i32, Logical>)> {
-        self.window_part_under(location)
-            .map(|hit| (hit.id, hit.content_origin))
-    }
-
     /// The topmost window at a global logical point, which part of it the point
     /// landed on, and where its client area starts.
     ///
     /// Walks the same workspaces, in the same order, that the renderer draws,
     /// so what you click is what you see on top — including mid-switch, where
     /// two workspaces share the output and both are shifted sideways.
-    pub fn window_part_under(&self, location: Point<f64, Logical>) -> Option<WindowHit> {
-        let monitor = self.monitor_at(location)?;
+    fn window_part_under_in(
+        &self,
+        scope: Option<OutputId>,
+        location: Point<f64, Logical>,
+    ) -> Option<WindowHit> {
+        let monitor = self.monitor_in(scope, location)?;
         let origin = monitor.geometry().loc;
         let output_local = location - origin.to_f64();
         // A window riding a drag takes no part in picking where it lands.
@@ -1080,11 +1150,12 @@ impl Shell {
     /// falls through to the next rather than swallowing the event: a layer
     /// surface anchored across the whole output is usually transparent, and
     /// input-region-less, over most of it.
-    pub fn pointer_focus_under(
+    fn pointer_focus_under_in(
         &self,
+        scope: Option<OutputId>,
         location: Point<f64, Logical>,
     ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
-        let monitor = self.monitor_at(location)?;
+        let monitor = self.monitor_in(scope, location)?;
         let output = monitor.output();
         let origin = monitor.geometry().loc;
         let local = location - origin.to_f64();
@@ -1107,9 +1178,9 @@ impl Shell {
         } else {
             &[Layer::Overlay, Layer::Top]
         };
-        self.popup_under_pointer(location)
+        self.popup_under_pointer_in(scope, location)
             .or_else(|| layer_under(output, origin, local, panels))
-            .or_else(|| self.window_under_pointer(location))
+            .or_else(|| self.window_under_pointer_in(scope, location))
             .or_else(|| layer_under(output, origin, local, &[Layer::Bottom, Layer::Background]))
     }
 
@@ -1117,11 +1188,12 @@ impl Shell {
     /// are drawn over every window and panel, so they are asked before any of
     /// them; the windows are walked in their stacking order so that two popups
     /// over each other answer the way they are drawn.
-    fn popup_under_pointer(
+    fn popup_under_pointer_in(
         &self,
+        scope: Option<OutputId>,
         location: Point<f64, Logical>,
     ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
-        let monitor = self.monitor_at(location)?;
+        let monitor = self.monitor_in(scope, location)?;
         let origin = monitor.geometry().loc;
         let carried = self.carried_window();
 
@@ -1156,11 +1228,12 @@ impl Shell {
     /// The window half of [`Self::pointer_focus_under`]: which toplevel the
     /// point lands in, and which surface of its tree — a subsurface or a popup
     /// just as readily as the toplevel itself.
-    fn window_under_pointer(
+    fn window_under_pointer_in(
         &self,
+        scope: Option<OutputId>,
         location: Point<f64, Logical>,
     ) -> Option<(PointerFocusTarget, Point<f64, Logical>)> {
-        let hit = self.window_part_under(location)?;
+        let hit = self.window_part_under_in(scope, location)?;
         let window = self.tile(hit.id)?.window().clone();
 
         // The frame is not a surface, so nothing is handed to the client: the
@@ -1666,6 +1739,7 @@ impl Shell {
                 monitor.with_spacecontrol(|space, monitor| space.resolve(monitor));
             }
             monitor.window_control_mut().step(dt);
+            monitor.step_agent_overlays(dt);
             for workspace in monitor.workspaces_mut() {
                 for tile in workspace.tiles_mut() {
                     tile.anim_mut().step(dt);
@@ -1710,6 +1784,7 @@ impl Shell {
             || self.surface_animations.is_animating()
             || self.monitors.iter().any(|monitor| {
                 monitor.is_switching()
+                    || monitor.agent_overlays_animate()
                     || monitor.spacecontrol().is_active()
                     || monitor.window_control().is_active()
                     || monitor.workspaces().iter().any(|workspace| {

@@ -7,6 +7,7 @@
 //!
 //! [`Tile::is_decorated`]: crate::shell::tile::Tile::is_decorated
 
+pub mod agent_glow;
 mod glyphs;
 pub mod label;
 pub mod palette;
@@ -14,6 +15,7 @@ pub mod shadow;
 pub mod title_bar;
 pub mod window;
 
+pub use agent_glow::{AgentGlow, GlowRequest};
 pub use label::TextRenderer;
 pub use palette::FramePalette;
 pub use shadow::GlassShadow;

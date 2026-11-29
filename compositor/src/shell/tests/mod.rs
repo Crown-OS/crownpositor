@@ -5,6 +5,7 @@
 //! `plug` and `unplug` end the way the State doors do, by giving the keyboard
 //! back.
 
+mod agent_workspaces;
 mod chosen_placement;
 mod cross_monitor;
 mod keyboard_handover;

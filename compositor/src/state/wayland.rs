@@ -64,6 +64,7 @@ use protocols::{
     color_management::ColorManagementState,
     crownos_agent_access::AgentAccessState,
     crownos_agent_cursor::AgentCursorState,
+    crownos_agent_workspace::AgentWorkspaceState,
     crownos_app_icons::{AppIconsState, Launches},
     crownos_background_effects::{
         BackgroundEffectsState as CrownosBackgroundEffectsState,
@@ -128,6 +129,9 @@ pub struct WaylandState {
     pub window_control_state: WindowControlState,
     /// `crownos_agent_cursor_v1`. Trusted agent daemon only.
     pub agent_cursor_state: AgentCursorState,
+    /// `crownos_agent_workspace_v1`: the manager for the agent daemon, the control for the
+    /// shell.
+    pub agent_workspace_state: AgentWorkspaceState,
     /// `crownos_guest_seat_v1`. crownlink only.
     pub guest_seat_state: GuestSeatState,
     /// `crownos_context_v1`, scoped per client by `context_access.ron`.
@@ -300,6 +304,7 @@ impl WaylandState {
         };
         let window_control_filter = agent_filter(GrantScope::WaylandWindowControl);
         let agent_cursor_filter = agent_filter(GrantScope::WaylandAgentCursor);
+        let agent_workspace_filter = agent_filter(GrantScope::WaylandAgentCursor);
 
         Ok(Self {
             agent_access_state: AgentAccessState::new::<State, _>(display, is_privileged),
@@ -309,6 +314,11 @@ impl WaylandState {
                 window_control_filter,
             ),
             agent_cursor_state: AgentCursorState::new::<State, _>(display, agent_cursor_filter),
+            agent_workspace_state: AgentWorkspaceState::new::<State, _, _>(
+                display,
+                agent_workspace_filter,
+                is_privileged,
+            ),
             context_grants,
             guest_seat_state: GuestSeatState::new::<State, _>(display, is_media_engine),
             context_state: ContextState::new::<State, _>(display, has_app_key),

@@ -91,6 +91,11 @@ impl State {
             }
 
             Action::Workspace(target) => {
+                // Switching never lands on an agent workspace; it takes the monitor back
+                // to the user's own workspaces.
+                if let Some(viewer) = self.focused_agent_view() {
+                    self.leave_agent_view(viewer);
+                }
                 self.shell.switch_workspace(target);
                 self.shell.focus_keyboard_on_focused();
             }
@@ -162,6 +167,26 @@ impl State {
             }
 
             Action::OpenWorkspaceView => self.shell.open_overview(),
+            Action::AgentWorkspace(number) => {
+                let watched = self
+                    .agent_workspaces
+                    .entries()
+                    .get(number - 1)
+                    .map(|entry| entry.number);
+                if let Some(watched) = watched {
+                    self.watch_agent_workspace(watched);
+                }
+            }
+            Action::TakeOverAgentWorkspace => {
+                if let Some(viewer) = self.focused_agent_view() {
+                    self.take_over_watched(viewer);
+                }
+            }
+            Action::LeaveAgentWorkspace => {
+                if let Some(viewer) = self.focused_agent_view() {
+                    self.leave_agent_view(viewer);
+                }
+            }
             Action::CloseWorkspaceView => self.shell.close_overviews(),
             Action::ToggleWorkspaceView => self.shell.toggle_overview(),
 
