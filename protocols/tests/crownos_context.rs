@@ -26,8 +26,8 @@ use crownos_protocols::context::v1::{
 };
 use protocols::crownos_context::{
     BindDecision, ContentType, ContextGlobalData, ContextHandler, ContextRecord, ContextState,
-    ContextWindowFlags, FlagReason, PauseOrigin, Placement, RevokeReason, Sandbox, Scope,
-    Sensitivity, WindowKey,
+    ContextWindowFlags, FlagReason, FocusCause, InputActivity, InteractionKind, InteractionOrigin,
+    PauseOrigin, Placement, RevokeReason, Sandbox, Scope, Sensitivity, WindowKey,
 };
 use wayland_client::{
     Connection, EventQueue, Proxy, QueueHandle,
@@ -119,6 +119,13 @@ impl wayland_client::Dispatch<CrownosContextManagerV1, ()> for Recorder {
             client_manager::Event::Paused { paused, .. } => format!("paused {paused}"),
             client_manager::Event::Session { .. } => "session".to_owned(),
             client_manager::Event::Focus { .. } => "focus".to_owned(),
+            client_manager::Event::Interaction {
+                kind,
+                detail,
+                origin,
+            } => format!("interaction {kind:?} {detail} {origin:?}"),
+            client_manager::Event::InputActivity { text, .. } => format!("input {text}"),
+            client_manager::Event::InjectedActivity { text, .. } => format!("injected {text}"),
             client_manager::Event::Done => "done".to_owned(),
             _ => "other".to_owned(),
         };
@@ -217,6 +224,12 @@ impl Harness {
     fn sync(&self, records: Vec<ContextRecord>) -> TestResult {
         self.run(move |server, display| {
             server.context.sync::<Server>(display, &records, None, 0);
+        })
+    }
+
+    fn sync_focus(&self, records: Vec<ContextRecord>, focus: Option<WindowKey>) -> TestResult {
+        self.run(move |server, display| {
+            server.context.sync::<Server>(display, &records, focus, 0);
         })
     }
 
@@ -484,5 +497,103 @@ fn a_revoked_manager_does_not_hide_a_waiting_one_of_the_same_client() -> TestRes
         assert_eq!(server.context.scope_of(&id), Some(Scope::Metadata));
     })?;
     drop(second);
+    Ok(())
+}
+
+fn typed(text: u32) -> InputActivity {
+    InputActivity {
+        interval_ms: 2000,
+        text,
+        ..InputActivity::default()
+    }
+}
+
+#[test]
+fn a_version_3_client_hears_who_moved_focus_before_the_focus() -> TestResult {
+    let (harness, mut clients) = connect(vec![
+        (BindDecision::Granted(Scope::Metadata), 3),
+        (BindDecision::Granted(Scope::Metadata), 2),
+    ])?;
+    harness.sync(vec![record(1, "Inbox")])?;
+    clients[0].take_heard()?;
+    clients[1].take_heard()?;
+
+    harness.run(|server, _| {
+        server.context.set_focus_cause(FocusCause {
+            detail: "click".to_owned(),
+            origin: InteractionOrigin::User,
+        });
+    })?;
+    harness.sync_focus(vec![record(1, "Inbox")], Some(1))?;
+    assert_eq!(
+        clients[0].take_heard()?,
+        ["interaction Value(FocusChanged) click Value(User)", "focus"]
+    );
+    assert_eq!(clients[1].take_heard()?, ["focus"]);
+
+    harness.sync_focus(vec![record(1, "Inbox")], None)?;
+    assert_eq!(
+        clients[0].take_heard()?,
+        ["interaction Value(FocusChanged)  Value(Client)", "focus"]
+    );
+    Ok(())
+}
+
+#[test]
+fn injected_counts_reach_version_3_apart_and_older_clients_as_before() -> TestResult {
+    let (harness, mut clients) = connect(vec![
+        (BindDecision::Granted(Scope::Metadata), 3),
+        (BindDecision::Granted(Scope::Metadata), 2),
+    ])?;
+    harness.sync(vec![record(1, "Inbox")])?;
+    clients[0].take_heard()?;
+    clients[1].take_heard()?;
+
+    harness.run(|server, _| {
+        server.context.input_activity(typed(3));
+        server.context.injected_activity(typed(5));
+    })?;
+    assert_eq!(clients[0].take_heard()?, ["input 3", "injected 5"]);
+    assert_eq!(clients[1].take_heard()?, ["input 3", "input 5"]);
+    Ok(())
+}
+
+#[test]
+fn clipboard_interactions_need_the_text_scope() -> TestResult {
+    let (harness, mut clients) = connect(vec![
+        (BindDecision::Granted(TEXT), 3),
+        (BindDecision::Granted(Scope::Metadata), 3),
+        (BindDecision::Granted(TEXT), 2),
+    ])?;
+    harness.sync(vec![record(1, "Inbox")])?;
+    for client in &mut clients {
+        client.take_heard()?;
+    }
+
+    harness.run(|server, _| {
+        let context = &server.context;
+        context.interaction(
+            InteractionKind::ClipboardSet,
+            "text",
+            InteractionOrigin::User,
+        );
+        context.interaction(
+            InteractionKind::KeybindAction,
+            "close-window",
+            InteractionOrigin::User,
+        );
+    })?;
+    assert_eq!(
+        clients[0].take_heard()?,
+        [
+            "interaction Value(ClipboardSet) text Value(User)",
+            "interaction Value(KeybindAction) close-window Value(User)"
+        ]
+    );
+    assert_eq!(
+        clients[1].take_heard()?,
+        ["interaction Value(KeybindAction) close-window Value(User)"]
+    );
+    assert!(clients[2].take_heard()?.is_empty());
     Ok(())
 }

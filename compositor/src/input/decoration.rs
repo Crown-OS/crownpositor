@@ -26,7 +26,10 @@ use crate::{
         grab::resize_cursor,
         tile::{Tile, WindowState},
     },
-    state::State,
+    state::{
+        State,
+        interactions::{CloseMethod, SwitchMethod},
+    },
     utils::id::WindowId,
 };
 
@@ -128,6 +131,7 @@ impl State {
         // Clicking anywhere on a frame raises and focuses its window, controls
         // included — closing a background window should not leave the one
         // behind it thinking it never lost focus.
+        self.note_switch(SwitchMethod::Click, self.interaction_origin());
         self.shell.focus_window(id);
 
         // The band outside the frame resizes it. It never overlaps the bar, so
@@ -193,7 +197,8 @@ impl State {
 
         match press.control {
             Control::Close => {
-                if let Some(toplevel) = self.shell.tile(id).and_then(Tile::toplevel) {
+                if let Some(toplevel) = self.shell.tile(id).and_then(Tile::toplevel).cloned() {
+                    self.note_close_request(id, CloseMethod::Decoration, self.interaction_origin());
                     toplevel.send_close();
                 }
             }

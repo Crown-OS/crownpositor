@@ -10,6 +10,7 @@ use crownos_ipc::{
     adapter::tokio::serve_with_outbox, postcard,
 };
 use crownpositor_control::crownpositor;
+use protocols::crownos_context::InteractionOrigin;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::{input::shortcuts::Action, state::State, utils::runtime::TaskSender};
@@ -91,7 +92,9 @@ impl RemoteControl {
             let accepted = verdict.is_ok();
             let _ = verdicts.send((peer, req_id, verdict));
             if accepted {
-                state.handle_action(action);
+                state.with_origin(InteractionOrigin::Client, |state| {
+                    state.handle_action(action)
+                });
             }
         });
     }

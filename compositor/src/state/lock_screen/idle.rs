@@ -10,6 +10,9 @@ use calloop::{
 
 use crate::state::{State, lock_screen::LockReason};
 
+/// No input for this long makes the session idle for the context clients.
+const SESSION_IDLE_AFTER: Duration = Duration::from_secs(120);
+
 pub struct IdleLock {
     last_activity: Instant,
     timer: Option<RegistrationToken>,
@@ -31,6 +34,14 @@ impl State {
         self.lock.idle.last_activity = Instant::now();
         let seat = self.wayland.seat.clone();
         self.wayland.idle_notifier_state.notify_activity(&seat);
+    }
+
+    /// Whether the session is idle for `crownos_context_v1`: no input for
+    /// [`SESSION_IDLE_AFTER`] and nothing on screen that inhibits idle. The
+    /// activity flush wakes the loop often enough to see it in time.
+    pub(crate) fn is_session_idle(&mut self) -> bool {
+        self.lock.idle.last_activity.elapsed() >= SESSION_IDLE_AFTER
+            && !self.wayland.idle_notifier_state.is_inhibited()
     }
 
     pub(crate) fn schedule_idle_lock(&mut self) {

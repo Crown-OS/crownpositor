@@ -8,7 +8,7 @@ use smithay::{
     },
 };
 
-use crate::state::State;
+use crate::state::{State, interactions::SwitchMethod};
 
 /// Long enough for a launcher's app to start, short enough that a stale token
 /// cannot yank focus minutes later.
@@ -38,6 +38,7 @@ impl XdgActivationHandler for State {
             return;
         };
 
+        self.report_window_switch(SwitchMethod::Activation, self.last_input_origin());
         self.shell.focus_window(id);
         self.shell.refresh();
         self.update_keyboard_focus();

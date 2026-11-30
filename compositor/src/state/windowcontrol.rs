@@ -10,7 +10,11 @@ use smithay::utils::{Logical, Point};
 
 use windowcontrol::Direction;
 
-use crate::{layout::WorkspaceMode, state::State, utils::id::OutputId};
+use crate::{
+    layout::WorkspaceMode,
+    state::{State, interactions::SwitchMethod},
+    utils::id::OutputId,
+};
 
 /// Pixels of touchpad scroll that move the row by one window.
 const SCROLL_PER_ENTRY: f64 = 120.0;
@@ -50,6 +54,7 @@ impl State {
         match mode {
             WorkspaceMode::Tiling => {
                 if let Some(next) = self.shell.next_window_in_scope(direction) {
+                    self.report_window_switch(SwitchMethod::AltTab, self.interaction_origin());
                     self.focus_window_on_any_monitor(next);
                 }
             }
@@ -71,6 +76,7 @@ impl State {
             .iter_mut()
             .find_map(|monitor| monitor.window_control_mut().commit());
         if let Some(window) = committed {
+            self.report_window_switch(SwitchMethod::AltTab, self.interaction_origin());
             self.focus_window_on_any_monitor(window);
         }
     }
@@ -106,6 +112,7 @@ impl State {
             .monitor_by_id_mut(monitor)
             .and_then(|monitor| monitor.window_control_mut().click(local));
         if let Some(window) = committed {
+            self.report_window_switch(SwitchMethod::AltTab, self.interaction_origin());
             self.focus_window_on_any_monitor(window);
             self.shell.refresh();
             self.update_keyboard_focus();

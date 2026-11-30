@@ -98,6 +98,9 @@ name = "capture_sources"
 name = "context_probe"
 
 [[example]]
+name = "context_interactions_probe"
+
+[[example]]
 name = "virtual_keyboard_probe"
 
 [[example]]

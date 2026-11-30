@@ -10,7 +10,13 @@ use smithay::utils::{Logical, Point};
 
 use spacecontrol::interaction::{Release, Target};
 
-use crate::{shell::Location, state::State, utils::id::OutputId};
+use protocols::crownos_context::InteractionKind;
+
+use crate::{
+    shell::Location,
+    state::{State, interactions::SwitchMethod},
+    utils::id::OutputId,
+};
 
 impl State {
     /// Whether any output is showing the overview, which is what makes the rest
@@ -37,7 +43,16 @@ impl State {
     /// Lets a swipe go. Returns whether there was one to let go of, so the
     /// caller knows the release is spoken for.
     pub fn release_overview(&mut self, cancelled: bool, velocity: f64) -> bool {
-        self.shell.release_overview(cancelled, velocity)
+        let was_open = self.overview_is_open();
+        let released = self.shell.release_overview(cancelled, velocity);
+        if !was_open && self.overview_is_open() {
+            self.send_interaction(
+                InteractionKind::OverviewOpened,
+                SwitchMethod::Gesture.as_str(),
+                self.interaction_origin(),
+            );
+        }
+        released
     }
 
     /// Moves the pointer over an open overview. Returns whether the overview
@@ -90,10 +105,12 @@ impl State {
                 let window = monitor.spacecontrol().window(index);
                 self.shell.close_linked_overviews(id);
                 if let Some(window) = window {
+                    self.report_window_switch(SwitchMethod::Overview, self.interaction_origin());
                     self.focus_window_on_any_monitor(window);
                 }
             }
             Release::Click(Target::Workspace(index)) => {
+                self.note_switch(SwitchMethod::Overview, self.interaction_origin());
                 self.shell.close_linked_overviews(id);
                 self.shell.activate_index(id, index);
             }
@@ -166,6 +183,7 @@ impl State {
             return;
         }
 
+        self.report_window_move(SwitchMethod::Overview, self.interaction_origin());
         self.shell.move_tile(
             window,
             Location {

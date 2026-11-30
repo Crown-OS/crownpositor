@@ -14,7 +14,8 @@ use calloop::timer::{TimeoutAction, Timer};
 use crownos_config::schema::VisualContext;
 use protocols::{
     crownos_context::{
-        ContentType, ContextRecord, ContextWindowFlags, Sandbox, Sensitivity, SessionState,
+        ContentType, ContextRecord, ContextWindowFlags, InputActivity, Sandbox, Sensitivity,
+        SessionState,
     },
     crownos_plugin_host::WATCH_WINDOWS,
     crownos_window_control::{Placement, WindowFlags, WindowRecord},
@@ -34,6 +35,7 @@ use crate::{
     state::{
         ClientState, State,
         activity::{ActivityCounters, FLUSH_INTERVAL},
+        interactions::Interactions,
     },
     utils::{id::WindowId, surface},
 };
@@ -49,7 +51,11 @@ pub struct WindowDirectory {
     blank_ids: BlankIds,
     plugin_known: HashMap<WindowId, (String, String)>,
     plugin_focus: Option<WindowId>,
+    /// Input from the user's own devices.
     pub activity: ActivityCounters,
+    /// Input from `crownos_input_injector_v1`, counted apart.
+    pub injected_activity: ActivityCounters,
+    pub interactions: Interactions,
     clock: Clock<Monotonic>,
 }
 
@@ -64,6 +70,8 @@ impl WindowDirectory {
             plugin_known: HashMap::new(),
             plugin_focus: None,
             activity: ActivityCounters::default(),
+            injected_activity: ActivityCounters::default(),
+            interactions: Interactions::default(),
             clock: Clock::new(),
         }
     }
@@ -150,6 +158,7 @@ impl State {
         self.revoke_agents_if_locked();
         self.revoke_lost_guests();
         if !self.windows_are_watched() {
+            self.forget_interactions();
             return;
         }
         let now = Instant::now();
@@ -298,10 +307,13 @@ impl State {
             .sync::<State>(&display, &control, focus_key);
         let session = if self.shell.is_locked() {
             SessionState::Locked
+        } else if self.is_session_idle() {
+            SessionState::Idle
         } else {
             SessionState::Active
         };
         self.wayland.context_state.set_session(session);
+        self.report_interactions();
         let time_ms = self.windows.now_ms();
         self.wayland
             .context_state
@@ -353,23 +365,28 @@ impl State {
         }
     }
 
-    /// Hands the last interval's input counts to the context engine, with text
-    /// counts blanked while the focused window is sensitive.
+    /// Hands the last interval's input counts to the context engine, device
+    /// input and injected input apart, with key counts blanked while the
+    /// focused window is sensitive.
     pub fn flush_input_activity(&mut self) {
-        let Some(mut activity) = self.windows.activity.take() else {
-            return;
+        let focus_sensitive = self.focus_is_sensitive();
+        let blank = |mut activity: InputActivity| {
+            if focus_sensitive {
+                activity.text = 0;
+                activity.edit = 0;
+                activity.nav = 0;
+                activity.chords = 0;
+            }
+            activity
         };
-        let focus_sensitive = self
-            .shell
-            .focused_window_id()
-            .is_some_and(|id| self.windows.is_sensitive(id));
-        if focus_sensitive {
-            activity.text = 0;
-            activity.edit = 0;
-            activity.nav = 0;
-            activity.chords = 0;
+        if let Some(activity) = self.windows.activity.take() {
+            self.wayland.context_state.input_activity(blank(activity));
         }
-        self.wayland.context_state.input_activity(activity);
+        if let Some(activity) = self.windows.injected_activity.take() {
+            self.wayland
+                .context_state
+                .injected_activity(blank(activity));
+        }
     }
 }
 

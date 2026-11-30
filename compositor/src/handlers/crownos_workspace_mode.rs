@@ -6,6 +6,7 @@ use crownos_protocols::workspace_mode::v1::server::{
     crownos_workspace_mode_manager_v1::CrownosWorkspaceModeManagerV1,
     crownos_workspace_mode_output_v1::CrownosWorkspaceModeOutputV1,
 };
+use protocols::crownos_context::InteractionOrigin;
 use protocols::crownos_workspace_mode::{
     Mode, WorkspaceModeGlobalData, WorkspaceModeHandler, WorkspaceModeState,
 };
@@ -38,7 +39,9 @@ impl WorkspaceModeHandler for State {
 
     fn set_workspace_mode(&mut self, mode: Mode) {
         if let Some(mode) = workspace_mode(mode) {
-            self.handle_action(Action::SetWorkspaceMode(mode));
+            self.with_origin(InteractionOrigin::Client, |state| {
+                state.handle_action(Action::SetWorkspaceMode(mode));
+            });
         }
     }
 

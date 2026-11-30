@@ -10,7 +10,7 @@ use smithay::{
     reexports::wayland_server::protocol::{wl_data_source::WlDataSource, wl_surface::WlSurface},
     utils::{Logical, Point, Serial},
     wayland::selection::{
-        SelectionHandler,
+        SelectionHandler, SelectionSource, SelectionTarget,
         data_device::{DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler},
         ext_data_control::{
             DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
@@ -33,6 +33,17 @@ use crate::{
 /// exits is `crownos-clipboard`'s job, over ext-data-control.
 impl SelectionHandler for State {
     type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        target: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        if let Some(source) = source {
+            self.report_selection(target, &source.mime_types());
+        }
+    }
 }
 
 impl DataDeviceHandler for State {

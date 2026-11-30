@@ -23,6 +23,7 @@ use smithay::{
 };
 use wayland_server::protocol::wl_output::WlOutput;
 
+use protocols::crownos_context::InteractionOrigin;
 use protocols::crownos_input::{
     Axis, ButtonState, InjectedEvent, InjectedFrame, KeyState, output_point_to_layout,
 };
@@ -219,12 +220,15 @@ fn scroll_axis(axis: Axis) -> SmithayAxis {
 }
 
 impl State {
-    /// Applies one injected frame, in order.
+    /// Applies one injected frame, in order. Its input counts apart from the
+    /// user's own, and what it does has the injector as its origin.
     pub fn apply_injected_frame(&mut self, frame: InjectedFrame) {
         let time = InputTime::from_micros(frame.time_usec);
-        for event in frame.events {
-            self.apply_injected_event(event, time);
-        }
+        self.with_origin(InteractionOrigin::Injector, |state| {
+            for event in frame.events {
+                state.apply_injected_event(event, time);
+            }
+        });
     }
 
     fn apply_injected_event(&mut self, event: InjectedEvent, time: InputTime) {

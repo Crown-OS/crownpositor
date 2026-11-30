@@ -6,6 +6,7 @@ use crownos_protocols::window_control::v1::server::{
     crownos_window_control_manager_v1::CrownosWindowControlManagerV1,
     crownos_window_v1::CrownosWindowV1,
 };
+use protocols::crownos_context::InteractionOrigin;
 use protocols::crownos_window_control::{
     WindowControlGlobalData, WindowControlHandler, WindowControlState, WindowKey,
 };
@@ -18,11 +19,16 @@ use wayland_server::{delegate_dispatch, delegate_global_dispatch};
 use crate::{
     handlers::ext_workspace::{workspace_by_identifier, workspace_identifier},
     shell::Location,
-    state::{State, agent_workspaces::parse_identifier},
+    state::{
+        State,
+        agent_workspaces::parse_identifier,
+        interactions::{CloseMethod, SwitchMethod},
+    },
     utils::id::WindowId,
 };
 
 const AUDIT: &str = "crownpositor::audit::window_control";
+const ORIGIN: InteractionOrigin = InteractionOrigin::WindowControl;
 
 impl WindowControlHandler for State {
     fn window_control_state(&mut self) -> &mut WindowControlState {
@@ -33,6 +39,7 @@ impl WindowControlHandler for State {
         let id = WindowId::from_raw(key);
         tracing::info!(target: AUDIT, %id, "focus");
         if self.shell.focus_window(id) {
+            self.report_window_switch(SwitchMethod::WindowControl, ORIGIN);
             self.shell.switch_to_workspace_of(id);
             self.settle_shell();
         }
@@ -41,7 +48,13 @@ impl WindowControlHandler for State {
     fn close_window(&mut self, key: WindowKey) {
         let id = WindowId::from_raw(key);
         tracing::info!(target: AUDIT, %id, "close");
-        if let Some(toplevel) = self.shell.tile(id).and_then(|tile| tile.toplevel()) {
+        if let Some(toplevel) = self
+            .shell
+            .tile(id)
+            .and_then(|tile| tile.toplevel())
+            .cloned()
+        {
+            self.note_close_request(id, CloseMethod::WindowControl, ORIGIN);
             toplevel.send_close();
         }
     }
@@ -72,6 +85,7 @@ impl WindowControlHandler for State {
         };
         tracing::info!(target: AUDIT, %id, %workspace, "move to workspace");
         if self.shell.move_tile(id, Location { output, workspace }) {
+            self.report_window_move(SwitchMethod::WindowControl, ORIGIN);
             self.settle_shell();
         }
     }
@@ -88,6 +102,7 @@ impl WindowControlHandler for State {
         };
         tracing::info!(target: AUDIT, %id, output, "move to output");
         if self.shell.move_window_to_output(id, target) {
+            self.note_switch(SwitchMethod::WindowControl, ORIGIN);
             self.settle_shell();
         }
     }
@@ -102,6 +117,8 @@ impl WindowControlHandler for State {
         };
         tracing::info!(target: AUDIT, %id, "make visible");
         if self.shell.move_tile(id, to) {
+            self.report_window_move(SwitchMethod::WindowControl, ORIGIN);
+            self.note_switch(SwitchMethod::WindowControl, ORIGIN);
             self.shell.focus_window(id);
             self.settle_shell();
         }
@@ -117,6 +134,8 @@ impl WindowControlHandler for State {
         };
         tracing::info!(target: AUDIT, %id, "make hidden");
         if self.shell.move_tile(id, to) {
+            self.report_window_move(SwitchMethod::WindowControl, ORIGIN);
+            self.note_switch(SwitchMethod::WindowControl, ORIGIN);
             self.settle_shell();
         }
     }

@@ -5,11 +5,14 @@
 //! [`ContextHandler::context_bind_decision`] or later through
 //! [`ContextState::set_scope`], and only the events its scope allows. The
 //! compositor syncs window records every loop iteration, and pushes session
-//! changes, input activity buckets and selection metadata as they happen;
-//! the clients' own requests come back through [`ContextHandler`].
+//! changes, input activity buckets, selection metadata and interactions as
+//! they happen; the clients' own requests come back through
+//! [`ContextHandler`].
 
+mod activity_events;
 mod bound;
 mod dispatch;
+mod interactions;
 mod window_events;
 
 use std::{collections::HashMap, time::Instant};
@@ -23,23 +26,25 @@ use wayland_server::{
     backend::{ClientId, GlobalId},
 };
 
+use activity_events::send_activity;
 use bound::{Bound, Grant};
 use window_events::{announce, send_changes};
 
 pub use crate::crownos_window_control::{Placement, WindowKey};
 pub use crownos_protocols::context::v1::server::{
     crownos_context_manager_v1::{
-        ActivityFlags, PauseOrigin, RevokeReason, Scope, SelectionFlags, SelectionKind,
-        SessionState,
+        ActivityFlags, InteractionKind, InteractionOrigin, PauseOrigin, RevokeReason, Scope,
+        SelectionFlags, SelectionKind, SessionState, TaskState,
     },
     crownos_context_window_v1::{
         ContentType, FlagReason, Sensitivity, State as ContextWindowFlags,
     },
 };
 pub use dispatch::ContextDispatch;
+pub use interactions::FocusCause;
 
 /// The protocol version this module speaks.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The `wp_security_context_v1` a client came from; all empty when unsandboxed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -152,6 +157,7 @@ pub struct ContextState {
     bound: Vec<Bound>,
     known: HashMap<WindowKey, ContextRecord>,
     focus: Option<WindowKey>,
+    focus_cause: Option<FocusCause>,
     session: SessionState,
     paused: bool,
 }
@@ -173,6 +179,7 @@ impl ContextState {
             bound: Vec::new(),
             known: HashMap::new(),
             focus: None,
+            focus_cause: None,
             session: SessionState::Active,
             paused: false,
         }
@@ -245,6 +252,7 @@ impl ContextState {
         time_ms: u32,
     ) {
         self.bound.retain(|bound| bound.manager.is_alive());
+        let focus_cause = self.focus_cause.take().unwrap_or_default();
         if self.paused {
             return;
         }
@@ -285,6 +293,13 @@ impl ContextState {
         if self.focus != focus {
             self.focus = focus;
             for bound in self.bound.iter().filter(|bound| bound.sees_windows(false)) {
+                if bound.knows_interactions() {
+                    bound.manager.interaction(
+                        InteractionKind::FocusChanged,
+                        focus_cause.detail.clone(),
+                        focus_cause.origin,
+                    );
+                }
                 bound
                     .manager
                     .focus(focus.and_then(|key| bound.windows.get(&key)), time_ms);
@@ -302,6 +317,7 @@ impl ContextState {
         }
     }
 
+    /// The counts of the user's own devices over the last interval.
     pub fn input_activity(&self, activity: InputActivity) {
         for bound in self
             .bound
@@ -309,17 +325,24 @@ impl ContextState {
             .filter(|bound| bound.sees_windows(self.paused))
         {
             let window = self.focus.and_then(|key| bound.windows.get(&key));
-            bound.manager.input_activity(
+            send_activity(&bound.manager, window, &activity, false);
+        }
+    }
+
+    /// The counts of injected input over the last interval. A client before
+    /// version 3 gets them as a second `input_activity`, as it did before.
+    pub fn injected_activity(&self, activity: InputActivity) {
+        for bound in self
+            .bound
+            .iter()
+            .filter(|bound| bound.sees_windows(self.paused))
+        {
+            let window = self.focus.and_then(|key| bound.windows.get(&key));
+            send_activity(
+                &bound.manager,
                 window,
-                activity.interval_ms,
-                activity.text,
-                activity.edit,
-                activity.nav,
-                activity.chords,
-                activity.clicks,
-                activity.scroll_ticks,
-                activity.pointer_travel,
-                activity.flags,
+                &activity,
+                bound.knows_interactions(),
             );
         }
     }

@@ -11,7 +11,7 @@ use config::{Config, Update};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
     crownos_background_effects::Capability as CrownosEffectCapability,
-    crownos_context::RevokeReason,
+    crownos_context::{InteractionKind, RevokeReason},
 };
 
 use spacecontrol::animations::spring::SpringProfile;
@@ -26,12 +26,40 @@ use crate::{
     layout::{Gaps, LayoutOp},
     shell::{morph::Choreography, tile::WindowState},
     state::{
-        BackendState, Exit, State, launch_target, lock_screen::LockReason, session_accessibility,
+        BackendState, Exit, State,
+        interactions::{CloseMethod, SwitchMethod, action_detail},
+        launch_target,
+        lock_screen::LockReason,
+        session_accessibility,
     },
 };
 
 impl State {
+    /// Runs an action, and tells the context clients which action ran and
+    /// that a keybind is the cause of the focus or workspace change it makes.
     pub fn handle_action(&mut self, action: Action) {
+        if matches!(action, Action::None) {
+            return;
+        }
+        let origin = self.interaction_origin();
+        self.send_interaction(
+            InteractionKind::KeybindAction,
+            &action_detail(&action),
+            origin,
+        );
+        self.note_switch(SwitchMethod::Keybind, origin);
+        let overview_was_open = self.overview_is_open();
+        self.run_action(action);
+        if !overview_was_open && self.overview_is_open() {
+            self.send_interaction(
+                InteractionKind::OverviewOpened,
+                SwitchMethod::Keybind.as_str(),
+                origin,
+            );
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {
         match action {
             Action::None => return,
 
@@ -69,6 +97,10 @@ impl State {
                 if let Some(window) = self.shell.activated.clone()
                     && let Some(toplevel) = window.toplevel()
                 {
+                    if let Some(id) = self.window_id_of(&window) {
+                        let origin = self.interaction_origin();
+                        self.note_close_request(id, CloseMethod::Keybind, origin);
+                    }
                     toplevel.send_close();
                 }
             }
@@ -100,6 +132,9 @@ impl State {
                 self.shell.focus_keyboard_on_focused();
             }
             Action::MoveWindowToWorkspace { target, follow } => {
+                if self.shell.focused_window_id().is_some() {
+                    self.report_window_move(SwitchMethod::Keybind, self.interaction_origin());
+                }
                 self.shell.move_focused_to_workspace(target, follow);
             }
             Action::CreateWorkspace => {
@@ -247,6 +282,7 @@ impl State {
         }
 
         tracing::debug!(?target, "keyboard focus moved");
+        self.report_keyboard_focus(target.as_ref());
         // `wl_data_device.selection` must reach a client before its
         // `wl_keyboard.enter`, and smithay only reports focus after the enter.
         let seat = self.wayland.seat.clone();

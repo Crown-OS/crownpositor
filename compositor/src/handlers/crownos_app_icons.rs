@@ -10,9 +10,11 @@ use protocols::crownos_app_icons::{
     AppIconData, AppIconsGlobalData, AppIconsHandler, AppIconsState, PlacedIcon, same_app,
 };
 
+use protocols::crownos_context::InteractionKind;
+
 use crate::{
     shell::tile::Tile,
-    state::State,
+    state::{State, interactions::SwitchMethod},
     utils::{id::WindowId, surface},
 };
 
@@ -26,6 +28,11 @@ impl AppIconsHandler for State {
     /// most recently used one taking focus; one already in front minimizes
     /// into the icon, or brings its next window forward when it has several.
     fn activate_app(&mut self, app_id: &str, icon: Option<PlacedIcon>) -> bool {
+        self.send_interaction(
+            InteractionKind::DockActivated,
+            app_id,
+            self.last_input_origin(),
+        );
         let windows: Vec<WindowId> = self
             .shell
             .tiles()
@@ -82,6 +89,7 @@ impl State {
         {
             self.shell.move_tile(target, to);
         }
+        self.report_window_switch(SwitchMethod::Dock, self.last_input_origin());
         self.shell.switch_to_workspace_of(target);
         self.shell.focus_window(target);
         self.shell.refresh();

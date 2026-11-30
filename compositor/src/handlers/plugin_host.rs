@@ -4,6 +4,7 @@
 
 use crownos_protocols::plugin_host::v1::server::crownos_plugin_host_v1::CrownosPluginHostV1;
 use lockscreen::lockscene::{AssetId, LockScene};
+use protocols::crownos_context::InteractionOrigin;
 use protocols::crownos_plugin_host::{
     ActionOutcome, PluginHostGlobalData, PluginHostHandler, PluginHostState, RequestError,
 };
@@ -34,7 +35,9 @@ impl PluginHostHandler for State {
         ) {
             return ActionOutcome::Refused;
         }
-        self.handle_action(action);
+        self.with_origin(InteractionOrigin::Client, |state| {
+            state.handle_action(action)
+        });
         ActionOutcome::Done
     }
 

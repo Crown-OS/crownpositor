@@ -9,11 +9,25 @@ mod switch;
 mod tablet;
 pub mod trackpad;
 
+use protocols::crownos_context::InteractionOrigin;
 use smithay::backend::input::{InputBackend, InputEvent};
 
 use crate::{input::trackpad::LinearSwipe, state::State};
 
 impl State {
+    /// Counts the event for the context clients, in the bucket of its
+    /// origin. Nothing is counted while the session is locked: those keys
+    /// go to the lock screen, not to the window that had focus.
+    fn count_input_activity<I: InputBackend>(&mut self, event: &InputEvent<I>) {
+        if self.shell.is_locked() {
+            return;
+        }
+        match self.interaction_origin() {
+            InteractionOrigin::Injector => self.windows.injected_activity.observe(event),
+            _ => self.windows.activity.observe(event),
+        }
+    }
+
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>)
     where
         I::GestureSwipeUpdateEvent: LinearSwipe<I>,
@@ -23,7 +37,8 @@ impl State {
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
         ) {
             self.note_user_activity();
-            self.windows.activity.observe(&event);
+            self.note_input_origin();
+            self.count_input_activity(&event);
         }
         match &event {
             InputEvent::SwitchToggle { event } => return self.on_switch_toggle::<I>(event),

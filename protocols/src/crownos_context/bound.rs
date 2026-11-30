@@ -15,6 +15,8 @@ use super::WindowKey;
 
 /// The first version with the scope and revoked events.
 pub(super) const SCOPED_VERSION: u32 = 2;
+/// The first version with the interaction and injected_activity events.
+pub(super) const INTERACTION_VERSION: u32 = 3;
 /// A client without the engine scope may flag one window this often.
 const FLAG_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -62,6 +64,10 @@ impl Bound {
 
     pub fn is_scoped_version(&self) -> bool {
         self.manager.version() >= SCOPED_VERSION
+    }
+
+    pub fn knows_interactions(&self) -> bool {
+        self.manager.version() >= INTERACTION_VERSION
     }
 
     /// Window objects, focus, session and activity.

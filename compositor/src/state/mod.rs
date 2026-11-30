@@ -20,6 +20,7 @@ pub mod driven_seat;
 pub mod guest_seats;
 mod idle;
 mod input;
+pub mod interactions;
 pub mod launch_target;
 pub mod lock_screen;
 mod output_focus;

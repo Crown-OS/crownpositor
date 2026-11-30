@@ -42,7 +42,7 @@ use smithay::{
 
 use crate::{
     input::trackpad::gestures::{Axis, Fingers},
-    state::State,
+    state::{State, interactions::SwitchMethod},
 };
 
 /// The finger count that drives the workspace viewport directly.
@@ -140,6 +140,7 @@ impl State {
             if release.cancelled {
                 self.shell.cancel_workspace_swipe();
             } else {
+                self.note_switch(SwitchMethod::Gesture, self.interaction_origin());
                 self.shell
                     .end_workspace_swipe(release.velocity / SWIPE_DISTANCE);
             }

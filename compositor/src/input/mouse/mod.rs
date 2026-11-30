@@ -18,7 +18,7 @@ use crate::{
     handlers::seat::PointerFocusTarget,
     input::{decoration, mouse::constraint::ConstrainedMotion},
     shell::monitor::Monitor,
-    state::State,
+    state::{State, interactions::SwitchMethod},
     utils::id::WindowId,
 };
 
@@ -290,6 +290,7 @@ impl State {
         if self.shell.focused_window_id() == Some(id) {
             return;
         }
+        self.note_switch(SwitchMethod::Hover, self.interaction_origin());
         self.shell.focus_window(id);
         self.shell.focus_layer(None);
         self.update_keyboard_focus();
@@ -364,6 +365,7 @@ impl State {
                     .wl_surface()
                     .and_then(|surface| self.shell.window_id(&surface))
                 {
+                    self.note_switch(SwitchMethod::Click, self.interaction_origin());
                     self.shell.focus_window(id);
                 }
                 self.shell.focus_layer(None);

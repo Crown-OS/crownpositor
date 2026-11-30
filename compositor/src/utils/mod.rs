@@ -10,6 +10,7 @@ pub mod edid;
 pub mod geometry;
 pub mod head_name;
 pub mod id;
+pub mod mime_class;
 pub mod mode;
 pub mod output_setting;
 pub mod panel;
