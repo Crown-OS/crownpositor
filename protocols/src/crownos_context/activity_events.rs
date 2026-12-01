@@ -8,16 +8,25 @@ use crownos_protocols::context::v1::server::{
 
 use super::InputActivity;
 
+/// The wire event that carries a bucket of input counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActivityEvent {
+    /// `input_activity`: the user's own devices, and injected input for a client
+    /// before version 3.
+    Input,
+    /// `injected_activity`: injected input, from version 3.
+    Injected,
+}
+
 pub(super) fn send_activity(
     manager: &CrownosContextManagerV1,
     window: Option<&CrownosContextWindowV1>,
     activity: &InputActivity,
-    injected: bool,
+    event: ActivityEvent,
 ) {
-    let send = if injected {
-        CrownosContextManagerV1::injected_activity
-    } else {
-        CrownosContextManagerV1::input_activity
+    let send = match event {
+        ActivityEvent::Input => CrownosContextManagerV1::input_activity,
+        ActivityEvent::Injected => CrownosContextManagerV1::injected_activity,
     };
     send(
         manager,

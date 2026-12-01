@@ -26,7 +26,7 @@ use wayland_server::{
     backend::{ClientId, GlobalId},
 };
 
-use activity_events::send_activity;
+use activity_events::{ActivityEvent, send_activity};
 use bound::{Bound, Grant};
 use window_events::{announce, send_changes};
 
@@ -325,7 +325,7 @@ impl ContextState {
             .filter(|bound| bound.sees_windows(self.paused))
         {
             let window = self.focus.and_then(|key| bound.windows.get(&key));
-            send_activity(&bound.manager, window, &activity, false);
+            send_activity(&bound.manager, window, &activity, ActivityEvent::Input);
         }
     }
 
@@ -338,12 +338,12 @@ impl ContextState {
             .filter(|bound| bound.sees_windows(self.paused))
         {
             let window = self.focus.and_then(|key| bound.windows.get(&key));
-            send_activity(
-                &bound.manager,
-                window,
-                &activity,
-                bound.knows_interactions(),
-            );
+            let event = if bound.knows_interactions() {
+                ActivityEvent::Injected
+            } else {
+                ActivityEvent::Input
+            };
+            send_activity(&bound.manager, window, &activity, event);
         }
     }
 
