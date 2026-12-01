@@ -6,8 +6,9 @@
 //!   `click@x@y`, `move@x@y`, `down@x@y`, `up@x@y`, `act@<action>` (any
 //!   keybind action, e.g. `act@window-control-next`), `scroll@<notches>`,
 //!   `key@<evdev code>@down|up` (56 is left Alt, 15 Tab, 1 Escape),
-//!   `snap` (dump the next frame pair). Coordinates are logical; `at` is
-//!   seconds since start.
+//!   `snap` (dump the next frame pair), `wait@<path>` (hold the script until
+//!   the file exists; the later steps count from then). Coordinates are
+//!   logical; `at` is seconds since start.
 //! - `CROWN_DEBUG_BY_FRAME` — `at` counts renders instead, and animations
 //!   step 1/60 s per render, so a script replays the same frames every run.
 //! - `CROWN_DEBUG_SHADOW` — compare an offscreen incremental render with a
@@ -65,6 +66,16 @@ struct Debug {
     shadow: Shadow,
 }
 
+impl Debug {
+    /// Seconds since the start, or renders under `CROWN_DEBUG_BY_FRAME`.
+    fn elapsed(&self) -> f64 {
+        match std::env::var_os("CROWN_DEBUG_BY_FRAME") {
+            Some(_) => f64::from(self.renders),
+            None => self.started.elapsed().as_secs_f64(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shadow {
     buffers: Vec<GlesTexture>,
@@ -83,11 +94,20 @@ pub fn script(state: &mut State) {
     DEBUG.with_borrow_mut(|harness| {
         let Some(harness) = harness else { return };
         harness.renders += 1;
-        let elapsed = match std::env::var_os("CROWN_DEBUG_BY_FRAME") {
-            Some(_) => f64::from(harness.renders),
-            None => harness.started.elapsed().as_secs_f64(),
-        };
+        let mut elapsed = harness.elapsed();
         while harness.script.first().is_some_and(|(at, _)| *at <= elapsed) {
+            if let Some((_, step)) = harness.script.first()
+                && let Some(file) = step.strip_prefix("wait@")
+            {
+                if !std::path::Path::new(file).exists() {
+                    break;
+                }
+                harness.script.remove(0);
+                harness.started = Instant::now();
+                harness.renders = 0;
+                elapsed = harness.elapsed();
+                continue;
+            }
             let (_, action) = harness.script.remove(0);
             tracing::info!(%action, "debug script");
             if action == "snap" {

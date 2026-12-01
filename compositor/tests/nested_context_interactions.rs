@@ -29,11 +29,15 @@ const APP_ID: &str = "nested-interactions-test";
 const NO_X11_BRIDGE: &str = "/nonexistent/xwayland-satellite";
 /// No session bus either, so the nested session never talks to the user's.
 const NO_SESSION_BUS: &str = "unix:path=/nonexistent/bus";
-/// Seconds after the output comes up, and the keybind action at each. The
-/// first one opens a new workspace and takes focus from the window; the
-/// others go back and forth, so a late probe still sees a switch.
-const SCRIPT: &str = "8:act@create-workspace,12:act@workspace 0,16:act@workspace prev,\
-    20:act@workspace 0,24:act@workspace prev,28:act@workspace 0,32:act@workspace prev";
+/// The keybind actions, in seconds after the test creates `ready`: the first
+/// one opens a new workspace and takes focus from the window, the others go
+/// back and forth.
+fn script(ready: &Path) -> String {
+    format!(
+        "0:wait@{},1:act@create-workspace,3:act@workspace 0,5:act@workspace prev",
+        ready.display()
+    )
+}
 
 struct KilledOnDrop(Child);
 
@@ -129,7 +133,9 @@ fn interactions_name_their_origin_and_injected_keys_count_apart() -> anyhow::Res
     let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
     let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
 
-    let scratch = PathBuf::from(format!("/tmp/ctx-v3-{}", std::process::id()));
+    let scratch_directory = tempfile::tempdir()?;
+    let scratch = scratch_directory.path();
+    let ready = scratch.join("ready");
     let runtime = scratch.join("rt");
     let config = scratch.join("config");
     let frames = scratch.join("frames");
@@ -155,7 +161,7 @@ fn interactions_name_their_origin_and_injected_keys_count_apart() -> anyhow::Res
             .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
             .env("CROWN_DEBUG_FRAMES", &frames)
             .env("CROWN_DEBUG_SPIN", "1")
-            .env("CROWN_DEBUG_SCRIPT", SCRIPT)
+            .env("CROWN_DEBUG_SCRIPT", script(&ready))
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(scratch.join("compositor.log"))?)
             .spawn()?,
@@ -190,6 +196,11 @@ fn interactions_name_their_origin_and_injected_keys_count_apart() -> anyhow::Res
         heard: Vec::new(),
     };
     probe.wait_for(|line| line == "bound", "bound")?;
+    probe.wait_for(
+        |line| line == format!("window {APP_ID}"),
+        "the window of the test",
+    )?;
+    std::fs::write(&ready, "")?;
 
     probe.wait_for(
         |line| line.starts_with("interaction KeybindAction User "),
@@ -230,6 +241,5 @@ fn interactions_name_their_origin_and_injected_keys_count_apart() -> anyhow::Res
     );
 
     drop(probe);
-    let _ = std::fs::remove_dir_all(&scratch);
     Ok(())
 }

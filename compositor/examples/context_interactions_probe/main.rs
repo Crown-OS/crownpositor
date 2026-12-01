@@ -11,6 +11,7 @@
 //!
 //! ```text
 //! bound
+//! window <app id>
 //! interaction <kind> <origin> <detail>
 //! selection <kind> <mime types>
 //! input text=<count>
@@ -23,7 +24,7 @@ use anyhow::Context;
 use crownos_protocols::{
     context::v1::client::{
         crownos_context_manager_v1::{self as manager, CrownosContextManagerV1},
-        crownos_context_window_v1::CrownosContextWindowV1,
+        crownos_context_window_v1::{self, CrownosContextWindowV1},
     },
     input::v1::client::{
         crownos_input_injector_v1::{CrownosInputInjectorV1, KeyState},
@@ -127,7 +128,21 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Printer {
     ]);
 }
 
-delegate_noop!(Printer: ignore CrownosContextWindowV1);
+impl Dispatch<CrownosContextWindowV1, ()> for Printer {
+    fn event(
+        _: &mut Self,
+        _: &CrownosContextWindowV1,
+        event: crownos_context_window_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let crownos_context_window_v1::Event::AppId { app_id } = event {
+            print_line(&format!("window {app_id}"));
+        }
+    }
+}
+
 delegate_noop!(Printer: ignore CrownosInputManagerV1);
 delegate_noop!(Printer: ignore CrownosInputInjectorV1);
 delegate_noop!(Printer: ignore WlSeat);
