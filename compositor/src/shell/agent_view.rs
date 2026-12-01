@@ -60,6 +60,14 @@ pub enum ViewPhase {
     TakingOver,
 }
 
+/// The overlay strengths when the user took over, which the Takeover animation fades from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OverlayAtTakeover {
+    glow_alpha: f32,
+    backdrop_alpha: f32,
+    button_alpha: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentView {
     /// The agent output on screen; `None` once taken over.
@@ -68,6 +76,7 @@ pub struct AgentView {
     finished: bool,
     phase: ViewPhase,
     elapsed: f32,
+    at_takeover: OverlayAtTakeover,
     pub button_hovered: bool,
     pub button_pressed: bool,
 }
@@ -97,6 +106,11 @@ impl AgentView {
             finished,
             phase: ViewPhase::Watching,
             elapsed: 0.0,
+            at_takeover: OverlayAtTakeover {
+                glow_alpha: 1.0,
+                backdrop_alpha: BACKDROP_ALPHA,
+                button_alpha: 1.0,
+            },
             button_hovered: false,
             button_pressed: false,
         }
@@ -118,7 +132,17 @@ impl AgentView {
         self.color = color;
     }
 
+    /// Starts the Takeover animation from the overlay as it is now, so that nothing gets
+    /// brighter while it fades.
     pub fn take_over(&mut self) {
+        if self.phase == ViewPhase::Watching {
+            let frame = self.watching_frame();
+            self.at_takeover = OverlayAtTakeover {
+                glow_alpha: frame.glow_alpha,
+                backdrop_alpha: frame.backdrop_alpha,
+                button_alpha: frame.button_alpha,
+            };
+        }
         self.agent_output = None;
         self.phase = ViewPhase::TakingOver;
         self.elapsed = 0.0;
@@ -181,11 +205,11 @@ impl AgentView {
         let dock = progress(time, DOCK_DELAY_SECONDS, DOCK_SLIDE_SECONDS, DOCK_EASE);
         ViewFrame {
             color: self.color,
-            glow_alpha: glow,
+            glow_alpha: glow * self.at_takeover.glow_alpha,
             glow_scale: 1.0 + (GLOW_TAKEN_SCALE - 1.0) * f64::from(1.0 - glow),
             glow_turns: 0.0,
-            backdrop_alpha: glow * BACKDROP_ALPHA,
-            button_alpha: 1.0 - button,
+            backdrop_alpha: glow * self.at_takeover.backdrop_alpha,
+            button_alpha: (1.0 - button) * self.at_takeover.button_alpha,
             button_scale: BUTTON_SCALE * (1.0 + (BUTTON_TAKEN_SCALE - 1.0) * f64::from(button)),
             agent_cursor_alpha: 1.0 - progress(time, 0.0, CURSOR_FADE_SECONDS, CubicBezier::LINEAR),
             bar_offset: BAR_HIDDEN_OFFSET * f64::from(1.0 - bar),
@@ -240,6 +264,40 @@ mod tests {
         assert!(frame.bar_offset.abs() < 1e-6);
         assert!(frame.dock_offset.abs() < 1e-3);
         assert!((frame.bar_alpha - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn takeover_of_a_finished_view_fades_from_its_still_glow() {
+        let mut view = AgentView::watching(OutputId::from_raw(7), 0x2483ff, true);
+        view.step(5.0);
+        let watched = view.frame();
+        view.take_over();
+        let first = view.frame();
+        assert!(first.glow_alpha <= watched.glow_alpha + 1e-6);
+        assert!((first.glow_alpha - FINISHED_GLOW).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_early_takeover_fades_from_the_half_open_overlay() {
+        let mut view = view();
+        view.step(OPEN_SECONDS / 4.0);
+        let watched = view.frame();
+        view.take_over();
+        let first = view.frame();
+        assert!(first.backdrop_alpha <= watched.backdrop_alpha + 1e-6);
+        assert!(first.button_alpha <= watched.button_alpha + 1e-6);
+        assert!(first.glow_alpha <= watched.glow_alpha + 1e-6);
+    }
+
+    #[test]
+    fn takeover_of_an_open_working_view_fades_from_full_strength() {
+        let mut view = view();
+        view.step(1.0);
+        view.take_over();
+        let first = view.frame();
+        assert!((first.glow_alpha - 1.0).abs() < 1e-6);
+        assert!((first.backdrop_alpha - BACKDROP_ALPHA).abs() < 1e-6);
+        assert!((first.button_alpha - 1.0).abs() < 1e-6);
     }
 
     #[test]
