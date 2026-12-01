@@ -11,6 +11,7 @@ mod action_detail;
 mod clipboard;
 mod launcher;
 mod method;
+mod switch_cause;
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,7 +26,7 @@ use crate::{
     utils::id::{OutputId, WindowId, WorkspaceId},
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cause {
     method: SwitchMethod,
     origin: InteractionOrigin,
@@ -92,6 +93,36 @@ impl State {
     /// interactions found at the end of this loop iteration.
     pub fn note_switch(&mut self, method: SwitchMethod, origin: InteractionOrigin) {
         self.windows.interactions.cause = Some(Cause { method, origin });
+    }
+
+    /// Runs `run`, and records `method` from `origin` as the cause of the
+    /// focus or workspace change that it makes. A run that changes neither
+    /// keeps the cause of an earlier switch in this iteration, and a cause that
+    /// the run records itself wins.
+    pub(crate) fn run_as_switch(
+        &mut self,
+        method: SwitchMethod,
+        origin: InteractionOrigin,
+        run: impl FnOnce(&mut Self),
+    ) {
+        let before = self.focus_and_active_workspaces();
+        let earlier = self.windows.interactions.cause.take();
+        run(self);
+        let recorded = self.windows.interactions.cause.take();
+        let switched = self.focus_and_active_workspaces() != before;
+        self.windows.interactions.cause =
+            switch_cause::after_run(earlier, recorded, Cause { method, origin }, switched);
+    }
+
+    fn focus_and_active_workspaces(&self) -> (Option<WindowId>, Vec<WorkspaceId>) {
+        (
+            self.shell.focused_window_id(),
+            self.shell
+                .monitors()
+                .iter()
+                .map(|monitor| monitor.active().id())
+                .collect(),
+        )
     }
 
     /// An explicit switch to a window: recorded for the focus change it

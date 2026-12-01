@@ -37,6 +37,8 @@ use crate::{
 impl State {
     /// Runs an action, and tells the context clients which action ran and
     /// that a keybind is the cause of the focus or workspace change it makes.
+    /// An action that changes neither does not replace the cause of an
+    /// earlier switch.
     pub fn handle_action(&mut self, action: Action) {
         if matches!(action, Action::None) {
             return;
@@ -47,9 +49,10 @@ impl State {
             &action_detail(&action),
             origin,
         );
-        self.note_switch(SwitchMethod::Keybind, origin);
         let overview_was_open = self.overview_is_open();
-        self.run_action(action);
+        self.run_as_switch(SwitchMethod::Keybind, origin, |state| {
+            state.run_action(action)
+        });
         if !overview_was_open && self.overview_is_open() {
             self.send_interaction(
                 InteractionKind::OverviewOpened,
