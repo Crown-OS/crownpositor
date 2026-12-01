@@ -59,13 +59,33 @@ impl Lines {
     }
 
     fn wait_longer_for(&mut self, wanted: &str, patience: Duration) -> anyhow::Result<String> {
+        let (line, _) = self.wait_with_earlier(wanted, patience)?;
+        Ok(line)
+    }
+
+    /// Waits for a line that starts with `wanted`, and fails when a line before it starts
+    /// with `unwanted`.
+    fn wait_for_without(&mut self, wanted: &str, unwanted: &str) -> anyhow::Result<String> {
+        let (line, earlier) = self.wait_with_earlier(wanted, ANSWER)?;
+        if let Some(heard) = earlier.iter().find(|line| line.starts_with(unwanted)) {
+            bail!("heard {heard:?} before {wanted}");
+        }
+        Ok(line)
+    }
+
+    /// The first line that starts with `wanted`, and the lines before it.
+    fn wait_with_earlier(
+        &mut self,
+        wanted: &str,
+        patience: Duration,
+    ) -> anyhow::Result<(String, Vec<String>)> {
         let started = Instant::now();
         while started.elapsed() < patience {
             self.heard.extend(self.receiver.try_iter());
             if let Some(index) = self.heard.iter().position(|line| line.starts_with(wanted)) {
-                let line = self.heard[index].clone();
-                self.heard.drain(..=index);
-                return Ok(line);
+                let mut earlier: Vec<String> = self.heard.drain(..=index).collect();
+                let line = earlier.pop().unwrap_or_default();
+                return Ok((line, earlier));
             }
             sleep(POLL);
         }
@@ -119,7 +139,8 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
         .join("examples/agent_workspace_probe");
     let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
     let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
-    let scratch = PathBuf::from(format!("/tmp/agent-workspace-{}", std::process::id()));
+    let scratch_directory = tempfile::tempdir()?;
+    let scratch = scratch_directory.path();
     let runtime = scratch.join("rt");
     let config = scratch.join("config");
     std::fs::create_dir_all(&runtime)?;
@@ -177,11 +198,23 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
 
     send(&mut commands, "cursor agent-1")?;
     said.wait_for("created agent-")?;
+    shown.wait_for("seat agent-")?;
     send(&mut commands, "click")?;
     shown.wait_for("pointer agent-")?;
+    shown.wait_for("button agent-")?;
 
     send(&mut commands, "watch agent-1")?;
-    said.wait_for("watched 1")?;
+    said.wait_for("watched agent-1 1")?;
+
+    send(&mut commands, "create Write the changelog")?;
+    said.wait_for("ready agent-2")?;
+    said.wait_for("control agent-2 working")?;
+    send(&mut commands, "watch agent-2")?;
+    said.wait_for("watched agent-1 0")?;
+    said.wait_for("watched agent-2 1")?;
+    send(&mut commands, "watch agent-1")?;
+    said.wait_for("watched agent-2 0")?;
+    said.wait_for("watched agent-1 1")?;
 
     send(&mut commands, "takeover agent-1")?;
     said.wait_for("revoked paused")?;
@@ -192,15 +225,15 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
         bail!("the window stayed on the agent output after the takeover");
     }
 
+    send(&mut commands, "watch agent-2")?;
+    said.wait_for("watched agent-2 1")?;
     send(&mut commands, "resume agent-1")?;
     said.wait_for("resumed")?;
-    said.wait_for("control agent-1 working")?;
+    said.wait_for_without("control agent-1 working", "watched ")?;
     shown.wait_for("enter AGENT-1")?;
 
     send(&mut commands, "stop agent-1")?;
     said.wait_for("stopped")?;
     said.wait_for("removed agent-1")?;
-
-    let _ = std::fs::remove_dir_all(&scratch);
     Ok(())
 }

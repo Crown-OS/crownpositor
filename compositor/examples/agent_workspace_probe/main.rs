@@ -8,12 +8,14 @@
 //! cursor <identifier>      ->  created <seat> | revoked <reason>
 //! click                    ->  (the cursor clicks the middle of its workspace)
 //! watch|takeover|resume|stop <identifier>
-//!                          ->  watched <0|1>, paused, resumed, stopped,
+//!                          ->  watched <identifier> <0|1>, paused, resumed, stopped,
 //!                              control <identifier> <state>, removed <identifier>
 //! ```
 //!
 //! `agent_workspace_probe window` maps one window and prints `enter <output>` for each output
-//! it enters and `pointer <seat>` when a seat's pointer enters it.
+//! it enters, `seat <seat>` when the compositor has its pointer of a seat, `pointer <seat>`
+//! when a seat's pointer enters it and `button <seat>` when a seat presses the left button
+//! on it.
 
 use std::{
     collections::HashMap,
@@ -37,7 +39,9 @@ use crownos_protocols::{
 };
 use rustix::fs::MemfdFlags;
 use wayland_client::{
-    Connection, Dispatch, Proxy as _, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, Proxy as _, QueueHandle, WEnum,
+    backend::ObjectId,
+    delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -72,6 +76,10 @@ struct Probe {
     outputs: HashMap<u32, String>,
     seats: HashMap<u32, String>,
     configured: Option<u32>,
+    /// The seats whose pointer the window asked for since the last roundtrip.
+    requested_pointers: Vec<String>,
+    /// The identifier of each agent workspace object, once it is ready.
+    workspace_identifiers: HashMap<ObjectId, String>,
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for Probe {
@@ -134,6 +142,8 @@ impl Dispatch<WlSeat, u32> for Probe {
                 capabilities: WEnum::Value(capabilities),
             } if capabilities.contains(wl_seat::Capability::Pointer) => {
                 let _ = seat.get_pointer(handle, *global);
+                let name = state.seats.get(global).cloned().unwrap_or_default();
+                state.requested_pointers.push(name);
             }
             _ => {}
         }
@@ -149,9 +159,15 @@ impl Dispatch<WlPointer, u32> for Probe {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Enter { .. } = event {
-            let name = state.seats.get(seat).cloned().unwrap_or_default();
-            print_line(&format!("pointer {name}"));
+        let name = state.seats.get(seat).cloned().unwrap_or_default();
+        match event {
+            wl_pointer::Event::Enter { .. } => print_line(&format!("pointer {name}")),
+            wl_pointer::Event::Button {
+                button: BUTTON_LEFT,
+                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } => print_line(&format!("button {name}")),
+            _ => {}
         }
     }
 }
@@ -208,8 +224,8 @@ impl Dispatch<XdgSurface, ()> for Probe {
 
 impl Dispatch<CrownosAgentWorkspaceV1, ()> for Probe {
     fn event(
-        _: &mut Self,
-        _: &CrownosAgentWorkspaceV1,
+        state: &mut Self,
+        workspace_object: &CrownosAgentWorkspaceV1,
         event: workspace::Event,
         _: &(),
         _: &Connection,
@@ -218,8 +234,18 @@ impl Dispatch<CrownosAgentWorkspaceV1, ()> for Probe {
         match event {
             workspace::Event::Ready { identifier, color } => {
                 print_line(&format!("ready {identifier} {color:06x}"));
+                state
+                    .workspace_identifiers
+                    .insert(workspace_object.id(), identifier);
             }
-            workspace::Event::Watched { watched } => print_line(&format!("watched {watched}")),
+            workspace::Event::Watched { watched } => {
+                let identifier = state
+                    .workspace_identifiers
+                    .get(&workspace_object.id())
+                    .cloned()
+                    .unwrap_or_default();
+                print_line(&format!("watched {identifier} {watched}"));
+            }
             workspace::Event::Paused => print_line("paused"),
             workspace::Event::Resumed => print_line("resumed"),
             workspace::Event::Stopped => print_line("stopped"),
@@ -353,7 +379,11 @@ fn window() -> anyhow::Result<()> {
     surface.commit();
     print_line("mapped");
     loop {
+        let requested = std::mem::take(&mut probe.requested_pointers);
         queue.roundtrip(&mut probe)?;
+        for name in requested {
+            print_line(&format!("seat {name}"));
+        }
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, WINDOW_SIZE, WINDOW_SIZE);
         surface.commit();
