@@ -167,8 +167,9 @@ impl State {
 
                         // A watched agent workspace takes the keyboard too: the
                         // shortcuts still work, Escape leaves it, and no client
-                        // hears a key.
-                        if !bypass && state.focused_agent_view().is_some() {
+                        // hears a key. The focused window is out of view behind
+                        // it, so its shortcut inhibitor does not apply.
+                        if !state.shell.is_locked() && state.focused_agent_view().is_some() {
                             state.input.intercepted.insert(handle.raw_code());
                             if handle.modified_syms().contains(&Keysym::Escape) {
                                 return FilterResult::Intercept(Action::LeaveAgentWorkspace);
