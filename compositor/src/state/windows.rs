@@ -14,8 +14,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use crownos_config::schema::VisualContext;
 use protocols::{
     crownos_context::{
-        ContentType, ContextRecord, ContextWindowFlags, InputActivity, Sandbox, Sensitivity,
-        SessionState,
+        ContentType, ContextRecord, ContextWindowFlags, Sandbox, Sensitivity, SessionState,
     },
     crownos_plugin_host::WATCH_WINDOWS,
     crownos_window_control::{Placement, WindowFlags, WindowRecord},
@@ -366,26 +365,14 @@ impl State {
     }
 
     /// Hands the last interval's input counts to the context engine, device
-    /// input and injected input apart, with key counts blanked while the
-    /// focused window is sensitive.
+    /// input and injected input apart. Keys that went to a sensitive window
+    /// were not counted (`count_input_activity`).
     pub fn flush_input_activity(&mut self) {
-        let focus_sensitive = self.focus_is_sensitive();
-        let blank = |mut activity: InputActivity| {
-            if focus_sensitive {
-                activity.text = 0;
-                activity.edit = 0;
-                activity.nav = 0;
-                activity.chords = 0;
-            }
-            activity
-        };
         if let Some(activity) = self.windows.activity.take() {
-            self.wayland.context_state.input_activity(blank(activity));
+            self.wayland.context_state.input_activity(activity);
         }
         if let Some(activity) = self.windows.injected_activity.take() {
-            self.wayland
-                .context_state
-                .injected_activity(blank(activity));
+            self.wayland.context_state.injected_activity(activity);
         }
     }
 }

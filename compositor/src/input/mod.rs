@@ -12,19 +12,28 @@ pub mod trackpad;
 use protocols::crownos_context::InteractionOrigin;
 use smithay::backend::input::{InputBackend, InputEvent};
 
-use crate::{input::trackpad::LinearSwipe, state::State};
+use crate::{
+    input::trackpad::LinearSwipe,
+    state::{State, activity::KeyCounting},
+};
 
 impl State {
     /// Counts the event for the context clients, in the bucket of its
     /// origin. Nothing is counted while the session is locked: those keys
-    /// go to the lock screen, not to the window that had focus.
+    /// go to the lock screen, not to the window that had focus. Keys that go
+    /// to a sensitive window are not counted.
     fn count_input_activity<I: InputBackend>(&mut self, event: &InputEvent<I>) {
         if self.shell.is_locked() {
             return;
         }
+        let keys = if self.focus_is_sensitive() {
+            KeyCounting::Withheld
+        } else {
+            KeyCounting::Counted
+        };
         match self.interaction_origin() {
-            InteractionOrigin::Injector => self.windows.injected_activity.observe(event),
-            _ => self.windows.activity.observe(event),
+            InteractionOrigin::Injector => self.windows.injected_activity.observe(event, keys),
+            _ => self.windows.activity.observe(event, keys),
         }
     }
 

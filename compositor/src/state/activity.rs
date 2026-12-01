@@ -26,6 +26,14 @@ const MODIFIER_KEYS: [u32; 6] = [29, 97, 56, 100, 125, 126];
 const V120_PER_TICK: f64 = 120.0;
 const TRAVEL_BUCKET: f64 = 100.0;
 
+/// Whether key presses count. Keys that go to a sensitive window are withheld: they change
+/// only the held modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCounting {
+    Counted,
+    Withheld,
+}
+
 #[derive(Debug)]
 pub struct ActivityCounters {
     bucket: InputActivity,
@@ -50,11 +58,11 @@ impl Default for ActivityCounters {
 }
 
 impl ActivityCounters {
-    pub fn observe<I: InputBackend>(&mut self, event: &InputEvent<I>) {
+    pub fn observe<I: InputBackend>(&mut self, event: &InputEvent<I>, keys: KeyCounting) {
         match event {
             InputEvent::Keyboard { event } => {
                 let code = event.key_code().raw().saturating_sub(XKB_OFFSET);
-                self.observe_key(code, event.state() == KeyState::Pressed);
+                self.observe_key(code, event.state() == KeyState::Pressed, keys);
             }
             InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed => {
                 self.bucket.clicks += 1;
@@ -77,7 +85,7 @@ impl ActivityCounters {
         }
     }
 
-    fn observe_key(&mut self, code: u32, pressed: bool) {
+    fn observe_key(&mut self, code: u32, pressed: bool, keys: KeyCounting) {
         if MODIFIER_KEYS.contains(&code) {
             if pressed {
                 self.held_modifiers.insert(code);
@@ -86,7 +94,7 @@ impl ActivityCounters {
             }
             return;
         }
-        if !pressed {
+        if !pressed || keys == KeyCounting::Withheld {
             return;
         }
         if !self.held_modifiers.is_empty() {
@@ -136,18 +144,33 @@ mod tests {
     fn keys_are_counted_by_kind_never_by_identity() {
         let mut counters = ActivityCounters::default();
         for code in [30, 48, KEY_BACKSPACE, 105] {
-            counters.observe_key(code, true);
-            counters.observe_key(code, false);
+            counters.observe_key(code, true, KeyCounting::Counted);
+            counters.observe_key(code, false, KeyCounting::Counted);
         }
-        counters.observe_key(29, true);
-        counters.observe_key(46, true);
-        counters.observe_key(46, false);
-        counters.observe_key(29, false);
+        counters.observe_key(29, true, KeyCounting::Counted);
+        counters.observe_key(46, true, KeyCounting::Counted);
+        counters.observe_key(46, false, KeyCounting::Counted);
+        counters.observe_key(29, false, KeyCounting::Counted);
         let bucket = counters.take().unwrap_or_default();
         assert_eq!(
             (bucket.text, bucket.edit, bucket.nav, bucket.chords),
             (2, 1, 1, 1)
         );
         assert!(counters.take().is_none());
+    }
+
+    #[test]
+    fn withheld_keys_count_nothing_and_keep_the_held_modifiers() {
+        let mut counters = ActivityCounters::default();
+        for code in [30, 48, KEY_BACKSPACE, 105] {
+            counters.observe_key(code, true, KeyCounting::Withheld);
+            counters.observe_key(code, false, KeyCounting::Withheld);
+        }
+        assert!(counters.take().is_none());
+
+        counters.observe_key(29, true, KeyCounting::Withheld);
+        counters.observe_key(46, true, KeyCounting::Counted);
+        let bucket = counters.take().unwrap_or_default();
+        assert_eq!((bucket.text, bucket.chords), (0, 1));
     }
 }

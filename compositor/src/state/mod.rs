@@ -1,5 +1,5 @@
 mod actions;
-mod activity;
+pub(crate) mod activity;
 pub mod agent_access;
 pub mod agent_seats;
 pub mod agent_workspaces;
