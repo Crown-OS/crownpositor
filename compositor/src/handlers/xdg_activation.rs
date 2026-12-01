@@ -38,8 +38,9 @@ impl XdgActivationHandler for State {
             return;
         };
 
-        self.report_window_switch(SwitchMethod::Activation, self.last_input_origin());
-        self.shell.focus_window(id);
+        if self.shell.focus_window(id) {
+            self.report_window_switch(SwitchMethod::Activation, self.last_input_origin());
+        }
         self.shell.refresh();
         self.update_keyboard_focus();
         self.queue_redraw();
