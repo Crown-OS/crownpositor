@@ -96,6 +96,9 @@ pub struct AgentWorkspaces {
     created: u32,
     /// The Space Control tile a press landed on, for the release to act on.
     pub pressed_tile: Option<PressedTile>,
+    /// The buttons whose press a watched agent workspace took. No client heard those
+    /// presses, so no client hears their releases either.
+    pub view_buttons_down: Vec<u32>,
 }
 
 /// A press on a Space Control agent tile. The release acts only on the agent workspace that the

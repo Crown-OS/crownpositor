@@ -8,6 +8,7 @@ use spacecontrol::scene;
 
 use super::PressedTile;
 use crate::{
+    input::decoration::LEFT_BUTTON,
     rendering::{overview::resume_button, takeover_button::button_size},
     shell::agent_view::ViewPhase,
     state::State,
@@ -43,48 +44,89 @@ impl State {
     }
 
     /// Returns whether the motion was over a watched agent workspace, so no client hears it.
+    /// A view that the pointer is not over has no hovered or pressed Takeover button.
     pub fn agent_view_motion(&mut self, at: Point<f64, Logical>) -> bool {
+        let watched = self.watching_monitor_at(at);
+        let hovered_viewer = watched.and_then(|(viewer, local)| {
+            self.takeover_button_rect(viewer)
+                .is_some_and(|rect| rect.contains(local))
+                .then_some(viewer)
+        });
+        let mut changed = false;
+        for monitor in self.shell.monitors_mut() {
+            let viewer = monitor.id();
+            let Some(view) = monitor.agent_view_mut() else {
+                continue;
+            };
+            let hovered = hovered_viewer == Some(viewer);
+            let pressed = view.button_pressed && hovered;
+            if view.button_hovered != hovered || view.button_pressed != pressed {
+                view.button_hovered = hovered;
+                view.button_pressed = pressed;
+                changed = true;
+            }
+        }
+        if changed {
+            self.queue_redraw();
+        }
+        watched.is_some()
+    }
+
+    /// A press over a watched agent workspace: no client hears it, nor its release. The
+    /// primary button arms the Takeover button. Returns whether the press was there.
+    pub fn agent_view_press(&mut self, at: Point<f64, Logical>, button: u32) -> bool {
         let Some((viewer, local)) = self.watching_monitor_at(at) else {
             return false;
         };
-        let hovered = self
+        if !self.agent_workspaces.view_buttons_down.contains(&button) {
+            self.agent_workspaces.view_buttons_down.push(button);
+        }
+        if button != LEFT_BUTTON {
+            return true;
+        }
+        let over = self
             .takeover_button_rect(viewer)
             .is_some_and(|rect| rect.contains(local));
         if let Some(view) = self
             .shell
             .monitor_by_id_mut(viewer)
             .and_then(|monitor| monitor.agent_view_mut())
-            && view.button_hovered != hovered
         {
-            view.button_hovered = hovered;
-            if !hovered {
-                view.button_pressed = false;
-            }
+            view.button_pressed = over;
             self.queue_redraw();
         }
         true
     }
 
-    /// Presses or releases a button over a watched agent workspace. A click on the Takeover
-    /// button takes it over. Returns whether the event was there.
-    pub fn agent_view_button(&mut self, at: Point<f64, Logical>, pressed: bool) -> bool {
-        let Some((viewer, local)) = self.watching_monitor_at(at) else {
+    /// The release of a press that a watched agent workspace took, wherever the pointer is
+    /// now. A release of the primary button on the pressed Takeover button takes the
+    /// workspace over. Returns whether the press was taken.
+    pub fn agent_view_release(&mut self, at: Point<f64, Logical>, button: u32) -> bool {
+        let down = &mut self.agent_workspaces.view_buttons_down;
+        let Some(position) = down.iter().position(|held| *held == button) else {
             return false;
         };
-        let over = self
-            .takeover_button_rect(viewer)
-            .is_some_and(|rect| rect.contains(local));
-        let Some(view) = self
-            .shell
-            .monitor_by_id_mut(viewer)
-            .and_then(|monitor| monitor.agent_view_mut())
-        else {
+        down.remove(position);
+        if button != LEFT_BUTTON {
             return true;
-        };
-        let clicked = !pressed && view.button_pressed && over;
-        view.button_pressed = pressed && over;
+        }
+        let clicked = self.watching_monitor_at(at).and_then(|(viewer, local)| {
+            let over = self
+                .takeover_button_rect(viewer)
+                .is_some_and(|rect| rect.contains(local));
+            let view = self
+                .shell
+                .monitor_by_id(viewer)
+                .and_then(|monitor| monitor.agent_view())?;
+            (over && view.button_pressed).then_some(viewer)
+        });
+        for monitor in self.shell.monitors_mut() {
+            if let Some(view) = monitor.agent_view_mut() {
+                view.button_pressed = false;
+            }
+        }
         self.queue_redraw();
-        if clicked {
+        if let Some(viewer) = clicked {
             self.take_over_watched(viewer);
         }
         true

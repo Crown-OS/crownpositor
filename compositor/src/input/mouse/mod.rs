@@ -128,7 +128,7 @@ impl State {
         if self.overview_motion(location)
             || self.window_control_motion(location)
             || self.mode_owns_input()
-            || self.agent_view_motion(location)
+            || (!pointer.is_grabbed() && self.agent_view_motion(location))
         {
             self.queue_redraw_at(previous);
             self.queue_redraw_at(location);
@@ -226,9 +226,15 @@ impl State {
             return;
         }
 
+        // A release whose press a watched agent workspace took goes back to
+        // it, wherever the pointer is now.
+        let at = self.input.pointer_location;
+        if state == ButtonState::Released && self.agent_view_release(at, event.button_code()) {
+            return;
+        }
+
         // A click in the overview picks a window or a workspace, or drops a
         // window it was carrying. None of it reaches a client.
-        let at = self.input.pointer_location;
         if !pointer.is_grabbed() {
             let taken = match state {
                 ButtonState::Pressed => self.overview_press(at),
@@ -237,7 +243,7 @@ impl State {
             if taken || self.mode_owns_input() {
                 return;
             }
-            if self.agent_view_button(at, state == ButtonState::Pressed) {
+            if state == ButtonState::Pressed && self.agent_view_press(at, event.button_code()) {
                 return;
             }
         }
