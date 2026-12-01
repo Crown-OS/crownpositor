@@ -26,7 +26,8 @@ impl State {
     }
 
     /// Shows the agent workspace on the focused monitor. A paused one is a workspace of the
-    /// user's, so that one is switched to instead.
+    /// user's, so that one is switched to instead. The agent whose workspace the monitor
+    /// showed before is told that the user stopped watching.
     pub fn watch_agent_workspace(&mut self, number: u32) {
         let Some(entry) = self.agent_workspaces.by_number(number) else {
             return;
@@ -51,6 +52,7 @@ impl State {
                     return;
                 };
                 self.leave_agent_view_of(&output);
+                self.leave_agent_view(viewer);
                 self.shell.close_linked_overviews(viewer);
                 if let Some(monitor) = self.shell.monitor_by_id_mut(viewer) {
                     monitor.set_agent_view(Some(AgentView::watching(agent, color, finished)));
@@ -175,7 +177,8 @@ impl State {
     }
 
     /// Hands a paused workspace back to its agent. When the user looks at it, they keep
-    /// looking, now at the agent workspace.
+    /// looking, now at the agent workspace. A monitor that shows another agent workspace in
+    /// front of it keeps showing that one.
     pub fn resume_agent_workspace(&mut self, number: u32) {
         let Some(index) = self.agent_workspaces.position_by_number(number) else {
             return;
@@ -202,10 +205,9 @@ impl State {
         }) else {
             return;
         };
-        let watched = self
-            .shell
-            .monitor_by_id(output)
-            .is_some_and(|monitor| monitor.active().id() == workspace);
+        let watched = self.shell.monitor_by_id(output).is_some_and(|monitor| {
+            monitor.active().id() == workspace && monitor.watched_agent_output().is_none()
+        });
         let windows: Vec<WindowId> = self
             .shell
             .monitor_by_id(output)
