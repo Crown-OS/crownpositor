@@ -95,7 +95,16 @@ pub struct AgentWorkspaces {
     entries: Vec<AgentWorkspaceEntry>,
     created: u32,
     /// The Space Control tile a press landed on, for the release to act on.
-    pub pressed_tile: Option<(OutputId, usize)>,
+    pub pressed_tile: Option<PressedTile>,
+}
+
+/// A press on a Space Control agent tile. The release acts only on the agent workspace that the
+/// press landed on, also when the tiles move between the press and the release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PressedTile {
+    pub viewer: OutputId,
+    pub index: usize,
+    pub number: u32,
 }
 
 impl AgentWorkspaces {
@@ -121,6 +130,14 @@ impl AgentWorkspaces {
         self.entries
             .iter()
             .find(|entry| entry.output() == Some(output))
+    }
+
+    /// The entry at the pressed tile, when it is still the agent workspace that the press
+    /// landed on.
+    pub fn pressed_entry(&self, pressed: PressedTile) -> Option<&AgentWorkspaceEntry> {
+        self.entries
+            .get(pressed.index)
+            .filter(|entry| entry.number == pressed.number)
     }
 
     fn position_of(&self, workspace: &AgentWorkspace) -> Option<usize> {
@@ -343,5 +360,59 @@ impl State {
             .collect();
         self.shell.set_agent_tiles(tiles);
         self.queue_redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paused_entry(number: u32) -> AgentWorkspaceEntry {
+        AgentWorkspaceEntry {
+            number,
+            agent: "codex".to_owned(),
+            task: String::new(),
+            color: 0,
+            pid: 0,
+            owner: None,
+            place: Place::Paused {
+                output: OutputId::from_raw(1),
+                workspace: WorkspaceId::from_raw(1),
+            },
+            finished: false,
+            empty_since: None,
+        }
+    }
+
+    fn press_on(workspaces: &AgentWorkspaces, index: usize) -> Option<PressedTile> {
+        let number = workspaces.entries().get(index)?.number;
+        Some(PressedTile {
+            viewer: OutputId::from_raw(7),
+            index,
+            number,
+        })
+    }
+
+    #[test]
+    fn a_release_acts_on_the_pressed_workspace_when_the_tiles_stay() {
+        let workspaces = AgentWorkspaces {
+            entries: vec![paused_entry(1), paused_entry(2), paused_entry(3)],
+            ..AgentWorkspaces::default()
+        };
+        let pressed = press_on(&workspaces, 1);
+        let released = pressed.and_then(|pressed| workspaces.pressed_entry(pressed));
+        assert_eq!(released.map(|entry| entry.number), Some(2));
+    }
+
+    #[test]
+    fn a_release_does_nothing_when_another_workspace_moved_onto_the_tile() {
+        let mut workspaces = AgentWorkspaces {
+            entries: vec![paused_entry(1), paused_entry(2), paused_entry(3)],
+            ..AgentWorkspaces::default()
+        };
+        let pressed = press_on(&workspaces, 1);
+        workspaces.entries.remove(0);
+        let released = pressed.and_then(|pressed| workspaces.pressed_entry(pressed));
+        assert_eq!(released.map(|entry| entry.number), None);
     }
 }

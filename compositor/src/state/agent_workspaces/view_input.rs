@@ -6,6 +6,7 @@ use smithay::utils::{Logical, Point, Rectangle};
 
 use spacecontrol::scene;
 
+use super::PressedTile;
 use crate::{
     rendering::{overview::resume_button, takeover_button::button_size},
     shell::agent_view::ViewPhase,
@@ -114,26 +115,33 @@ impl State {
             .shell
             .monitor_by_id(viewer)
             .and_then(|monitor| monitor.spacecontrol().agent_tile_at(local));
-        self.agent_workspaces.pressed_tile = tile.map(|tile| (viewer, tile));
+        self.agent_workspaces.pressed_tile = tile.and_then(|index| {
+            let number = self.agent_workspaces.entries().get(index)?.number;
+            Some(PressedTile {
+                viewer,
+                index,
+                number,
+            })
+        });
         tile.is_some()
     }
 
     /// A release on the tile the press landed on opens it; on a paused tile, its buttons resume
     /// or stop the agent. Returns whether the press was on a tile.
     pub fn agent_tile_release(&mut self, viewer: OutputId, local: Point<f64, Logical>) -> bool {
-        let Some((pressed_on, index)) = self.agent_workspaces.pressed_tile.take() else {
+        let Some(pressed) = self.agent_workspaces.pressed_tile.take() else {
             return false;
         };
         let Some(slot) = self
             .shell
             .monitor_by_id(viewer)
-            .filter(|_| pressed_on == viewer)
-            .and_then(|monitor| monitor.spacecontrol().agent_tile(index))
+            .filter(|_| pressed.viewer == viewer)
+            .and_then(|monitor| monitor.spacecontrol().agent_tile(pressed.index))
             .filter(|slot| slot.thumb.contains(local))
         else {
             return true;
         };
-        let Some(entry) = self.agent_workspaces.entries().get(index) else {
+        let Some(entry) = self.agent_workspaces.pressed_entry(pressed) else {
             return true;
         };
         let (number, paused) = (entry.number, entry.output().is_none());
