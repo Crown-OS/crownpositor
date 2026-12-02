@@ -105,6 +105,7 @@ impl State {
                 let window = monitor.spacecontrol().window(index);
                 self.shell.close_linked_overviews(id);
                 if let Some(window) = window {
+                    self.shell.unminimize_in_place(window);
                     self.report_window_switch(SwitchMethod::Overview, self.interaction_origin());
                     self.focus_window_on_any_monitor(window);
                 }

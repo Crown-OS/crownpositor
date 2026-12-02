@@ -45,7 +45,8 @@ where
     /// exactly the way the desktop does.
     ///
     /// Stacking order, topmost first, so windows keep their depth on the way
-    /// into the grid.
+    /// into the grid. Minimized windows come last: they are on no desktop to
+    /// fly from, so they fade in where they wait, behind anything passing.
     pub(super) fn grid(&mut self, monitor: &Monitor) {
         let space = monitor.spacecontrol();
         let progress = space.overview().progress();
@@ -59,7 +60,7 @@ where
             let offset = Point::from((page * stride, 0.0));
             let active = index == monitor.active_index();
 
-            for tile in workspace.stacking_order() {
+            for tile in workspace.stacking_order().chain(workspace.tucked_away()) {
                 let Some(slot) = workspace.tiles().iter().position(|it| it.id() == tile.id())
                 else {
                     continue;
@@ -73,12 +74,19 @@ where
                 // Scaled by progress, so a window under the pointer on the way
                 // in grows with everything else instead of jumping.
                 let lift = space.metrics().hover * space.window_lift(index, slot) * progress;
-                let rect = scene::between(tile.render_rect(), scene::lift(cell, lift), progress);
+                let lifted = scene::lift(cell, lift);
+                let (rect, alpha) = match tile.is_shown() {
+                    true => (
+                        scene::between(tile.render_rect(), lifted, progress),
+                        tile.render_alpha(),
+                    ),
+                    false => (lifted, tile.render_alpha() * progress as f32),
+                };
                 self.thumbnail(Thumbnail {
                     tile,
                     rect: Rectangle::new(rect.loc + offset, rect.size),
                     clip: None,
-                    alpha: tile.render_alpha(),
+                    alpha,
                     backing: Backing::Glass,
                     radius: None,
                 });
