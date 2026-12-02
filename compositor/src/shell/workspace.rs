@@ -144,6 +144,12 @@ impl Workspace {
             .chain(layer(StackLayer::Tiled))
     }
 
+    /// Minimized windows that have finished shrinking into their icon, which
+    /// `stacking_order` leaves out. Most recently raised first.
+    pub fn tucked_away(&self) -> impl Iterator<Item = &Tile> {
+        self.tiles.iter().rev().filter(|tile| !tile.is_shown())
+    }
+
     pub fn tiles_mut(&mut self) -> &mut [Tile] {
         &mut self.tiles
     }
@@ -353,6 +359,16 @@ impl Workspace {
             return false;
         };
         tile.unminimize(origin);
+        self.dirty.layout = true;
+        true
+    }
+
+    /// Brings a minimized window back into the layout with no morph.
+    pub fn unminimize_in_place(&mut self, id: WindowId) -> bool {
+        let Some(tile) = self.tile_mut(id).filter(|tile| tile.is_minimized()) else {
+            return false;
+        };
+        tile.unminimize_in_place();
         self.dirty.layout = true;
         true
     }

@@ -1456,6 +1456,16 @@ impl Shell {
             .is_some_and(|workspace| workspace.minimize(id, origin))
     }
 
+    /// Brings a minimized window back with no morph, so the overview's own
+    /// flight carries it from its thumbnail to its place on the desktop.
+    pub fn unminimize_in_place(&mut self, id: WindowId) -> bool {
+        let Some(location) = self.location(id) else {
+            return false;
+        };
+        self.workspace_mut(location)
+            .is_some_and(|workspace| workspace.unminimize_in_place(id))
+    }
+
     /// Grows a minimized window back out of `origin`, and focuses it.
     pub fn unminimize_window(&mut self, id: WindowId, origin: IconOrigin) -> bool {
         let Some(location) = self.location(id) else {

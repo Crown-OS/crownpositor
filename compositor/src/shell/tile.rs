@@ -579,9 +579,15 @@ impl Tile {
     /// the layout puts it next, rather than sliding there from where it was
     /// minimized.
     pub fn unminimize(&mut self, origin: IconOrigin) {
+        self.unminimize_in_place();
+        self.grow_from(origin);
+    }
+
+    /// Brings a minimized window back with no morph, for when something else
+    /// animates its way home: the overview flies it there from its thumbnail.
+    pub fn unminimize_in_place(&mut self) {
         self.minimized = false;
         self.placed = false;
-        self.grow_from(origin);
     }
 
     /// Advances the morph; returns where it came to rest, if it did.
