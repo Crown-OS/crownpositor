@@ -275,6 +275,18 @@ impl State {
         }
     }
 
+    /// Sends the scroll direction to every libinput device that is present.
+    /// Devices plugged in later get it from `apply_defaults`.
+    fn apply_natural_scroll(&mut self) {
+        let natural = self.config.current.input.natural_scroll;
+        let Some(kms) = self.backend.kms() else {
+            return;
+        };
+        for device in &mut kms.input_devices {
+            crate::input::libinput::apply_natural_scroll(device, natural);
+        }
+    }
+
     /// Brings the seat's keyboard focus in line with the model. The only caller
     /// of `set_focus`.
     ///
@@ -464,6 +476,10 @@ impl State {
             Update::SwapCapsAndEsc(swap) => {
                 config.input.swap_caps_and_esc = swap;
                 self.apply_keyboard_layout();
+            }
+            Update::NaturalScroll(natural) => {
+                config.input.natural_scroll = natural;
+                self.apply_natural_scroll();
             }
 
             Update::Outputs(outputs) => {

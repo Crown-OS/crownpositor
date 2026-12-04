@@ -14,11 +14,15 @@ use smithay::reexports::input::Device;
 
 /// Applies the compositor's defaults to a device that just appeared.
 ///
-/// Only touchpads are touched. `config_tap_finger_count` is libinput's own
-/// answer to "can this device tap at all" — zero for a mouse, a trackpoint or a
-/// keyboard, and zero as well for the rare touchpad whose driver cannot report
-/// taps — which makes it a sounder test than matching on device names.
-pub fn apply_defaults(device: &mut Device) {
+/// Scroll direction follows the `natural_scroll` setting on every device that
+/// has one: touchpads and mice both. The tap defaults below only touch
+/// touchpads. `config_tap_finger_count` is libinput's own answer to "can this
+/// device tap at all" — zero for a mouse, a trackpoint or a keyboard, and zero
+/// as well for the rare touchpad whose driver cannot report taps — which makes
+/// it a sounder test than matching on device names.
+pub fn apply_defaults(device: &mut Device, natural_scroll: bool) {
+    apply_natural_scroll(device, natural_scroll);
+
     if device.config_tap_finger_count() == 0 {
         return;
     }
@@ -47,4 +51,23 @@ pub fn apply_defaults(device: &mut Device) {
     }
 
     tracing::info!(device = %device.name(), "tap-to-click enabled");
+}
+
+/// Sets the scroll direction of one device.
+///
+/// Devices that cannot scroll naturally (keyboards, tablets, switches) are
+/// skipped: libinput refuses the call on them, and that is not worth a warning
+/// on every hotplug.
+pub fn apply_natural_scroll(device: &mut Device, enabled: bool) {
+    if !device.config_scroll_has_natural_scroll() {
+        return;
+    }
+    if let Err(err) = device.config_scroll_set_natural_scroll_enabled(enabled) {
+        tracing::warn!(
+            ?err,
+            device = %device.name(),
+            enabled,
+            "device refused the scroll direction"
+        );
+    }
 }
