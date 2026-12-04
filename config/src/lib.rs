@@ -1,3 +1,4 @@
+pub mod repeat;
 pub mod rules;
 pub mod startup;
 pub mod watch;
@@ -9,6 +10,7 @@ pub use crownos_config::schema::{
     VisualContext, Vrr, WindowRule, WorkspaceMode,
 };
 pub use crownos_config::{Appearance, Display, Keybinds};
+pub use repeat::repeat_info;
 pub use rules::{ResolvedRule, WindowRules};
 pub use startup::split_argv;
 pub use watch::{Update, Watch};

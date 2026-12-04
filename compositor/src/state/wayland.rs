@@ -292,8 +292,10 @@ impl WaylandState {
         // TODO: track seats and their devices as they are hot-plugged.
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(display, "seat-0");
-        let xkb = xkb_config(crownos_config::load::<Input>(Input::SECTION).swap_caps_and_esc);
-        seat.add_keyboard(xkb, 200, 65)
+        let input = crownos_config::load::<Input>(Input::SECTION);
+        let xkb = xkb_config(input.swap_caps_and_esc);
+        let (rate, delay) = config::repeat_info(&input);
+        seat.add_keyboard(xkb, delay, rate)
             .with_context(|| "Failed to add a keyboard to the seat")?;
         seat.add_pointer();
 

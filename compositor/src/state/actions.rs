@@ -7,7 +7,7 @@ use std::{io, os::unix::process::CommandExt, process::Stdio};
 
 use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SERIAL_COUNTER};
 
-use config::{Config, Update};
+use config::{Config, Update, repeat_info};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
     crownos_background_effects::Capability as CrownosEffectCapability,
@@ -275,6 +275,16 @@ impl State {
         }
     }
 
+    /// Sends the repeat rate and delay to the keyboard, and so to every
+    /// client that already has a `wl_keyboard` (`repeat_info`).
+    fn apply_keyboard_repeat(&mut self) {
+        let Some(keyboard) = self.wayland.seat.get_keyboard() else {
+            return;
+        };
+        let (rate, delay) = repeat_info(&self.config.current.input);
+        keyboard.change_repeat_info(rate, delay);
+    }
+
     /// Brings the seat's keyboard focus in line with the model. The only caller
     /// of `set_focus`.
     ///
@@ -461,6 +471,14 @@ impl State {
                 self.reapply_window_rules();
             }
             Update::Gaming(gaming) => config.compositor.gaming = gaming,
+            Update::KeyboardRepeatDelay(delay) => {
+                config.input.keyboard_repeat_delay = delay;
+                self.apply_keyboard_repeat();
+            }
+            Update::KeyboardRepeatRate(rate) => {
+                config.input.keyboard_repeat_rate = rate;
+                self.apply_keyboard_repeat();
+            }
             Update::SwapCapsAndEsc(swap) => {
                 config.input.swap_caps_and_esc = swap;
                 self.apply_keyboard_layout();
