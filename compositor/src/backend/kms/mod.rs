@@ -115,6 +115,8 @@ pub struct KmsState {
     /// While the GPUs present at startup are opened: heads are registered
     /// but not lit, so the layout is resolved once across every GPU.
     pub cold_plug: bool,
+    /// The plugged-in mice and trackpads, to apply changed settings to.
+    pub pointer_devices: Vec<smithay::reexports::input::Device>,
 }
 
 impl KmsState {
@@ -214,6 +216,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         dmabuf_global: None,
         dmabuf_feedback: None,
         cold_plug: true,
+        pointer_devices: Vec::new(),
     }));
 
     // Cold-plug: the GPUs that were present before we started listening.
@@ -243,8 +246,22 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                 // Device defaults are applied here rather than inside
                 // `process_input_event`: that is generic over the backend, and only
                 // libinput has a device with settings on it to configure.
-                if let InputEvent::DeviceAdded { device } = &mut event {
-                    crate::input::libinput::apply_defaults(device);
+                match &mut event {
+                    InputEvent::DeviceAdded { device } => {
+                        crate::input::libinput::apply_defaults(device);
+                        let input = &state.config.current.input;
+                        if crate::input::libinput::apply_pointer_settings(device, input)
+                            && let Some(kms) = state.backend.kms()
+                        {
+                            kms.pointer_devices.push(device.clone());
+                        }
+                    }
+                    InputEvent::DeviceRemoved { device } => {
+                        if let Some(kms) = state.backend.kms() {
+                            kms.pointer_devices.retain(|known| *known != *device);
+                        }
+                    }
+                    _ => {}
                 }
                 state.process_input_event(event);
             },

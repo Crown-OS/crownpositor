@@ -7,7 +7,7 @@ use std::{os::unix::process::CommandExt, process::Stdio};
 
 use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SERIAL_COUNTER};
 
-use config::{Config, Update};
+use config::{Config, PointerSetting, Update};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
     crownos_background_effects::Capability as CrownosEffectCapability,
@@ -229,6 +229,17 @@ impl State {
         }
     }
 
+    /// Applies the mouse and trackpad settings again to each plugged-in
+    /// pointer device.
+    fn apply_pointer_settings(&mut self) {
+        let Some(kms) = self.backend.kms() else {
+            return;
+        };
+        for device in &mut kms.pointer_devices {
+            crate::input::libinput::apply_pointer_settings(device, &self.config.current.input);
+        }
+    }
+
     /// Brings the seat's keyboard focus in line with the model. The only caller
     /// of `set_focus`.
     ///
@@ -417,6 +428,21 @@ impl State {
             Update::SwapCapsAndEsc(swap) => {
                 config.input.swap_caps_and_esc = swap;
                 self.apply_keyboard_layout();
+            }
+            Update::Pointer(setting) => {
+                let input = &mut config.input;
+                match setting {
+                    PointerSetting::MouseAcceleration(on) => input.mouse_acceleration = on,
+                    PointerSetting::MouseNaturalScroll(on) => input.mouse_natural_scroll = on,
+                    PointerSetting::MouseSensitivity(value) => input.mouse_sensitivity = value,
+                    PointerSetting::TrackpadNaturalScroll(on) => {
+                        input.trackpad_natural_scroll = on;
+                    }
+                    PointerSetting::TrackpadSensitivity(value) => {
+                        input.trackpad_sensitivity = value;
+                    }
+                }
+                self.apply_pointer_settings();
             }
 
             Update::Outputs(outputs) => {
