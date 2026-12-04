@@ -362,6 +362,17 @@ impl State {
             return;
         }
 
+        // Over the overview's bar of workspace previews, a wheel or a touchpad
+        // scrolls the bar instead of reaching a client.
+        let scrolled =
+            axis_amount::<I>(&event, Axis::Horizontal) + axis_amount::<I>(&event, Axis::Vertical);
+        let notched = event.source() == AxisSource::Wheel;
+        if scrolled != 0.0
+            && self.overview_scroll_bar(pointer.current_location(), scrolled, notched)
+        {
+            return;
+        }
+
         let source = event.source();
         let mut frame = AxisFrame::new(event.time()).source(source);
 

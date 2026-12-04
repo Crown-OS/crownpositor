@@ -151,8 +151,15 @@ impl WorkspaceSwitch {
     /// is where the caller owes it. Tearing the start renumbers every
     /// workspace up by one, so the switch shifts itself to match.
     pub fn drag_to(&mut self, travelled: f64, last: usize) -> Option<Edge> {
+        self.drag_to_within(travelled, last, true)
+    }
+
+    /// [`Self::drag_to`] that only tears when `may_tear`; with no room for another
+    /// workspace the band stretches and springs back instead.
+    pub fn drag_to_within(&mut self, travelled: f64, last: usize, may_tear: bool) -> Option<Edge> {
         let drag = self.drag?;
-        let torn = Edge::torn(drag.origin - travelled, last as f64).filter(|_| !drag.torn);
+        let torn =
+            Edge::torn(drag.origin - travelled, last as f64).filter(|_| !drag.torn && may_tear);
         self.drag_torn(travelled, last, torn);
         torn
     }

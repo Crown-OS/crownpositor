@@ -18,6 +18,10 @@ use crate::{
     utils::id::OutputId,
 };
 
+/// How many pixels a wheel pixel scrolls the bar of previews by: a notch counts 15,
+/// and the bar should move about a preview for it.
+const WHEEL_SCROLL: f64 = 8.0;
+
 impl State {
     /// Whether any output is showing the overview, which is what makes the rest
     /// of the compositor treat input as belonging to it.
@@ -68,6 +72,33 @@ impl State {
         if monitor.spacecontrol_mut().motion(local) {
             self.queue_redraw();
         }
+        true
+    }
+
+    /// Scrolls the bar of workspace previews when the pointer at `at` is over it.
+    /// `amount` is in logical pixels, or in notches of the wheel at 15 a notch when
+    /// `notched`. Returns whether the scroll was taken.
+    pub fn overview_scroll_bar(
+        &mut self,
+        at: Point<f64, Logical>,
+        amount: f64,
+        notched: bool,
+    ) -> bool {
+        let Some((id, local)) = self.shell.overview_under(at) else {
+            return false;
+        };
+        let delta = if notched {
+            amount * WHEEL_SCROLL
+        } else {
+            amount
+        };
+        let Some(monitor) = self.shell.monitor_by_id_mut(id) else {
+            return false;
+        };
+        if !monitor.spacecontrol_mut().scroll_bar_at(local, delta) {
+            return false;
+        }
+        self.queue_redraw();
         true
     }
 

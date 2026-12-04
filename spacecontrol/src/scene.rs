@@ -134,17 +134,45 @@ pub fn grid(
     );
 }
 
+/// How many workspaces the bar shrinks its previews for. From the next one on
+/// the previews keep the size they had with this many, and the bar scrolls.
+pub const FIT_WORKSPACES: usize = 8;
+
+/// The slots the previews are sized for: the workspaces that fit, and the '+'
+/// tile that is laid out as one more preview.
+pub const FIT_SLOTS: usize = FIT_WORKSPACES + 1;
+
+/// Places `count` workspace previews along the bottom edge, shrinking them
+/// to fit however many there are. See [`bar_scrolled`] for a bar that stops
+/// shrinking.
+pub fn bar(canvas: Canvas, count: usize, metrics: &Metrics, out: &mut Vec<Slot>) {
+    bar_scrolled(canvas, count, count, metrics, 0.0, out);
+}
+
 /// Places `count` workspace previews along the bottom edge.
 ///
 /// Every preview has the aspect ratio of the usable area — the screen less what
 /// panels reserved — so a workspace reads as a small copy of the part of the
-/// screen its windows live in, not of a bar it does not own. They shrink to fit
-/// rather than scrolling: a thumbnail you cannot see is not a target you can
-/// drop a window on.
-pub fn bar(canvas: Canvas, count: usize, metrics: &Metrics, out: &mut Vec<Slot>) {
+/// screen its windows live in, not of a bar it does not own.
+///
+/// The previews shrink to fit until there are `fit` of them. Past that they keep
+/// that size, so a thumbnail stays big enough to read and to drop a window on,
+/// and the row is wider than the output: `scroll` is how far it has been moved
+/// left, in logical pixels, and is clamped to what the row can move. A row that
+/// fits stays centred and ignores `scroll`.
+///
+/// Returns the furthest the row can scroll: zero when it fits.
+pub fn bar_scrolled(
+    canvas: Canvas,
+    count: usize,
+    fit: usize,
+    metrics: &Metrics,
+    scroll: f64,
+    out: &mut Vec<Slot>,
+) -> f64 {
     out.clear();
     if count == 0 {
-        return;
+        return 0.0;
     }
 
     let output = canvas.output;
@@ -155,12 +183,19 @@ pub fn bar(canvas: Canvas, count: usize, metrics: &Metrics, out: &mut Vec<Slot>)
 
     let aspect = f64::from(usable.size.w) / f64::from(usable.size.h.max(1));
     // The tallest a preview can be before the row is wider than the output.
-    let widest = (f64::from(usable.size.w) - gap * (count + 1) as f64) / count as f64 / aspect;
+    let sized = count.min(fit.max(1));
+    let widest = (f64::from(usable.size.w) - gap * (sized + 1) as f64) / sized as f64 / aspect;
     let height = (bar - label - gap).min(widest).max(1.0);
     let width = height * aspect;
 
     let spread = width * count as f64 + gap * (count - 1) as f64;
-    let mut x = f64::from(usable.loc.x) + (f64::from(usable.size.w) - spread) / 2.0;
+    let view = f64::from(usable.size.w) - gap * 2.0;
+    let furthest = (spread - view).max(0.0);
+    let mut x = if furthest > 0.0 {
+        f64::from(usable.loc.x) + gap - scroll.clamp(0.0, furthest)
+    } else {
+        f64::from(usable.loc.x) + (f64::from(usable.size.w) - spread) / 2.0
+    };
     let y = f64::from(usable.loc.y + usable.size.h) - gap - label - height;
 
     out.reserve(count);
@@ -171,17 +206,45 @@ pub fn bar(canvas: Canvas, count: usize, metrics: &Metrics, out: &mut Vec<Slot>)
         });
         x += width + gap;
     }
+    furthest
+}
+
+/// The scroll that brings slot `index` fully into view with the least movement
+/// from `scroll`, for a row laid out like [`bar_scrolled`].
+pub fn scroll_to_show(
+    canvas: Canvas,
+    count: usize,
+    fit: usize,
+    metrics: &Metrics,
+    index: usize,
+    scroll: f64,
+) -> f64 {
+    let mut slots = Vec::new();
+    let furthest = bar_scrolled(canvas, count, fit, metrics, 0.0, &mut slots);
+    let Some(slot) = slots.get(index) else {
+        return scroll.clamp(0.0, furthest);
+    };
+    let gap = f64::from(metrics.gap_px(canvas.output.size));
+    let (left, right) = (
+        slot.thumb.loc.x - gap - f64::from(canvas.usable.loc.x),
+        slot.thumb.loc.x + slot.thumb.size.w + gap
+            - f64::from(canvas.usable.loc.x + canvas.usable.size.w),
+    );
+    // `left` is the scroll that puts the slot at the left edge, `right` the one
+    // that puts it at the right edge.
+    scroll.max(right).min(left).clamp(0.0, furthest)
 }
 
 /// Places `count` workspace previews and, after them, the '+' tile that adds
-/// one, laid out as one more preview so the row stays centred with it in.
+/// one, laid out as one more preview so the row stays centred with it in. The
+/// previews shrink for as many as [`FIT_WORKSPACES`] and then stop.
 pub fn bar_with_add(
     canvas: Canvas,
     count: usize,
     metrics: &Metrics,
     out: &mut Vec<Slot>,
 ) -> Option<Slot> {
-    bar(canvas, count + 1, metrics, out);
+    bar_scrolled(canvas, count + 1, FIT_SLOTS, metrics, 0.0, out);
     out.pop()
 }
 
@@ -556,5 +619,101 @@ mod tests {
         let left = previews[0].thumb.loc.x;
         let right = add.thumb.loc.x + add.thumb.size.w;
         assert!((left + right - 1920.0).abs() < 1e-6);
+    }
+
+    /// The previews of a bar with `workspaces` workspaces and the '+' tile.
+    fn bar_of(workspaces: usize, scroll: f64) -> (Vec<Slot>, f64) {
+        let mut out = Vec::new();
+        let furthest = bar_scrolled(
+            canvas(),
+            workspaces + 1,
+            FIT_SLOTS,
+            &Metrics::default(),
+            scroll,
+            &mut out,
+        );
+        (out, furthest)
+    }
+
+    #[test]
+    fn up_to_eight_workspaces_shrink_to_fit_and_never_scroll() {
+        let mut last = f64::MAX;
+        for workspaces in 1..=FIT_WORKSPACES {
+            let (slots, furthest) = bar_of(workspaces, 0.0);
+            assert_eq!(furthest, 0.0, "{workspaces} workspaces fit");
+            assert!(slots[0].thumb.size.w <= last, "{workspaces} did not grow");
+            last = slots[0].thumb.size.w;
+            let first = slots.first().unwrap().thumb.loc.x;
+            let end = slots.last().unwrap().thumb.loc.x + slots.last().unwrap().thumb.size.w;
+            assert!(first >= 0.0 && end <= 1920.0, "{workspaces} stay on screen");
+        }
+    }
+
+    #[test]
+    fn the_bar_looks_as_it_did_up_to_eight_workspaces() {
+        for workspaces in 1..=FIT_WORKSPACES {
+            let (with_add, _) = bar_of(workspaces, 0.0);
+            let mut plain = Vec::new();
+            bar(canvas(), workspaces + 1, &Metrics::default(), &mut plain);
+            assert_eq!(with_add, plain, "{workspaces} workspaces");
+        }
+    }
+
+    #[test]
+    fn from_the_ninth_workspace_the_previews_keep_their_size_and_the_bar_scrolls() {
+        let (eight, furthest) = bar_of(FIT_WORKSPACES, 0.0);
+        assert_eq!(furthest, 0.0);
+        for workspaces in [9, 12, 16] {
+            let (slots, furthest) = bar_of(workspaces, 0.0);
+            assert_eq!(slots.len(), workspaces + 1);
+            assert_eq!(slots[0].thumb.size, eight[0].thumb.size, "{workspaces}");
+            assert!(furthest > 0.0, "{workspaces} scroll");
+            let end = slots.last().unwrap().thumb.loc.x + slots.last().unwrap().thumb.size.w;
+            assert!(end > 1920.0, "{workspaces} run past the output");
+        }
+    }
+
+    #[test]
+    fn scrolling_moves_the_row_and_stops_at_both_ends() {
+        let (start, furthest) = bar_of(16, 0.0);
+        let (moved, _) = bar_of(16, 100.0);
+        assert_eq!(moved[0].thumb.loc.x, start[0].thumb.loc.x - 100.0);
+        let (before, _) = bar_of(16, -50.0);
+        assert_eq!(before, start, "never past the first");
+        let (after, _) = bar_of(16, furthest + 500.0);
+        let last = after.last().unwrap();
+        let gap = f64::from(Metrics::default().gap_px(output().size));
+        assert!((last.thumb.loc.x + last.thumb.size.w - (1920.0 - gap)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_row_that_fits_ignores_the_scroll() {
+        assert_eq!(bar_of(3, 0.0), bar_of(3, 400.0));
+    }
+
+    #[test]
+    fn the_active_workspace_is_scrolled_into_view() {
+        let metrics = Metrics::default();
+        let count = 17;
+        for index in [0, 5, 9, 12, 16] {
+            let scroll = scroll_to_show(canvas(), count, FIT_SLOTS, &metrics, index, 0.0);
+            let mut slots = Vec::new();
+            bar_scrolled(canvas(), count, FIT_SLOTS, &metrics, scroll, &mut slots);
+            let thumb = slots[index].thumb;
+            assert!(thumb.loc.x >= 0.0, "{index} left");
+            assert!(thumb.loc.x + thumb.size.w <= 1920.0, "{index} right");
+        }
+        let already = scroll_to_show(canvas(), count, FIT_SLOTS, &metrics, 1, 0.0);
+        assert_eq!(already, 0.0, "a visible slot does not move the row");
+        let nowhere = scroll_to_show(canvas(), count, FIT_SLOTS, &metrics, 99, 40.0);
+        assert!((0.0..=bar_of(16, 0.0).1).contains(&nowhere));
+    }
+
+    #[test]
+    fn sixteen_workspaces_with_no_add_tile_still_scroll() {
+        let mut out = Vec::new();
+        let furthest = bar_scrolled(canvas(), 16, FIT_SLOTS, &Metrics::default(), 0.0, &mut out);
+        assert!(furthest > 0.0);
+        assert_eq!(out.len(), 16);
     }
 }
