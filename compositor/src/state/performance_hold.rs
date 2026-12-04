@@ -6,7 +6,8 @@
 //! performance profile; with the CachyOS build of the daemon that also
 //! puts the sched-ext scheduler into Gaming mode. The hold is a D-Bus
 //! cookie, so it ends when the game leaves, and on its own if the
-//! compositor exits.
+//! compositor exits. The `gaming.hold_performance_profile` config switch
+//! turns the hold off.
 
 use zbus::Connection;
 
@@ -97,22 +98,37 @@ impl State {
 
     /// A game is in front on the same signal VRR follows: the window that
     /// alone covers its monitor has the keyboard focus, and no rule opts
-    /// it out.
+    /// it out. The `gaming.hold_performance_profile` switch gates the hold
+    /// itself.
     fn game_in_front(&self) -> bool {
+        let allowed = self
+            .config
+            .current
+            .compositor
+            .gaming
+            .hold_performance_profile;
         let locked = self.shell.is_locked();
         let focused = self.shell.focused_window_id();
         self.shell
             .monitors()
             .iter()
             .filter_map(gaming::scanout_tile)
-            .any(|tile| hold_wanted(locked, focused == Some(tile.id()), tile.rules().vrr))
+            .any(|tile| {
+                hold_wanted(
+                    allowed,
+                    locked,
+                    focused == Some(tile.id()),
+                    tile.rules().vrr,
+                )
+            })
     }
 }
 
 /// The fullscreen window counts as a game unless a rule opts it out — the
-/// same say the window gets over VRR.
-fn hold_wanted(locked: bool, focused: bool, rule: Option<bool>) -> bool {
-    !locked && focused && rule.unwrap_or(true)
+/// same say the window gets over VRR. The config switch says whether the
+/// hold happens at all.
+fn hold_wanted(allowed: bool, locked: bool, focused: bool, rule: Option<bool>) -> bool {
+    allowed && !locked && focused && rule.unwrap_or(true)
 }
 
 #[cfg(test)]
@@ -121,24 +137,29 @@ mod tests {
 
     #[test]
     fn a_focused_fullscreen_window_holds_performance() {
-        assert!(hold_wanted(false, true, None));
+        assert!(hold_wanted(true, false, true, None));
+    }
+
+    #[test]
+    fn the_config_switch_gates_the_hold() {
+        assert!(!hold_wanted(false, false, true, None));
     }
 
     #[test]
     fn a_rule_decides_over_the_default() {
-        assert!(!hold_wanted(false, true, Some(false)), "opted out");
-        assert!(hold_wanted(false, true, Some(true)), "opted in");
+        assert!(!hold_wanted(true, false, true, Some(false)), "opted out");
+        assert!(hold_wanted(true, false, true, Some(true)), "opted in");
     }
 
     #[test]
     fn the_lock_drops_the_hold() {
-        assert!(!hold_wanted(true, true, None));
+        assert!(!hold_wanted(true, true, true, None));
     }
 
     #[test]
     fn a_game_that_is_not_in_front_does_not_hold() {
         assert!(
-            !hold_wanted(false, false, None),
+            !hold_wanted(true, false, false, None),
             "another window has the focus"
         );
     }
