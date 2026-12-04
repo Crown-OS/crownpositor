@@ -28,6 +28,7 @@ pub mod output_layouts;
 mod output_lifecycle;
 pub mod outputs;
 mod overview;
+mod performance_hold;
 pub mod secret_consent;
 pub mod secret_typing;
 pub mod session_accessibility;
@@ -81,6 +82,8 @@ pub struct State {
     /// The brightness of each output, and the worker that drives the
     /// backlights and DDC/CI monitors behind it.
     pub brightness: Brightness,
+    /// The performance profile hold kept while a game is in front.
+    pub performance_hold: performance_hold::PerformanceHold,
     pub xwayland: Xwayland,
     /// Drives the springs. Owned here because it is per-compositor, not
     /// per-output — every output steps by the same wall-clock delta.
@@ -229,6 +232,7 @@ impl State {
             display_gamma: DisplayGamma::default(),
             clamshell: Clamshell::default(),
             brightness,
+            performance_hold: performance_hold::PerformanceHold::default(),
             xwayland,
             clock: Clock::new(),
             text: TextRenderer::new(),

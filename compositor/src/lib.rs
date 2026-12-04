@@ -65,6 +65,7 @@ pub fn run() -> anyhow::Result<Exit> {
             state.update_keyboard_focus();
             state.update_pointer_focus();
             state.refresh_idle_inhibit();
+            state.refresh_performance_hold();
             state.confirm_session_lock();
             state.refresh_lock_screen();
             state.shell.popups.cleanup();
