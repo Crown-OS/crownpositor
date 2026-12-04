@@ -107,7 +107,8 @@ mod tests {
     #[test]
     fn numbers_count_from_one() {
         assert_eq!("1".parse(), Ok(LaunchTarget::Workspace(0)));
-        assert_eq!("32".parse(), Ok(LaunchTarget::Workspace(31)));
+        assert_eq!("16".parse(), Ok(LaunchTarget::Workspace(15)));
+        assert!("17".parse::<LaunchTarget>().is_err());
     }
 
     #[test]

@@ -75,6 +75,29 @@ pub(super) struct Page {
 }
 
 impl SpaceControl {
+    /// How many slots the bar holds: the previews, the agent tiles and the '+'
+    /// tile, which is gone once no workspace can be added.
+    fn bar_slots(&self) -> usize {
+        let (previews, agents, can_add) = self.bar_counts;
+        previews + agents + usize::from(can_add)
+    }
+
+    /// Places the bar's slots for the current counts and scroll.
+    pub(super) fn lay_bar(&mut self) {
+        let (previews, _, can_add) = self.bar_counts;
+        self.bar_furthest = scene::bar_scrolled(
+            self.canvas,
+            self.bar_slots(),
+            scene::FIT_SLOTS,
+            &self.metrics,
+            self.bar_scroll,
+            &mut self.bar,
+        );
+        self.bar_scroll = self.bar_scroll.clamp(0.0, self.bar_furthest);
+        self.add = if can_add { self.bar.pop() } else { None };
+        self.agent_slots = self.bar.split_off(previews.min(self.bar.len()));
+    }
+
     /// Whether anything the grid and the bar were solved from has moved.
     ///
     /// Asked once per frame while the overview is on screen, before the
@@ -120,14 +143,26 @@ impl SpaceControl {
 
         let previews = monitor.workspaces().len();
         let agents = monitor.agent_tile_count();
-        scene::bar(
-            self.canvas,
-            previews + agents + 1,
-            &self.metrics,
-            &mut self.bar,
-        );
-        self.add = self.bar.pop();
-        self.agent_slots = self.bar.split_off(previews.min(self.bar.len()));
+        let grown = previews > self.bar_counts.0;
+        self.bar_counts = (previews, agents, monitor.can_add_workspace());
+        // A bar that opens shows the active workspace, and one that gained a
+        // workspace shows it: the user is about to drop a window on it.
+        let reveal = match (before.is_some(), grown) {
+            (false, _) => Some(self.active),
+            (true, true) => Some(previews - 1),
+            (true, false) => None,
+        };
+        if let Some(index) = reveal {
+            self.bar_scroll = scene::scroll_to_show(
+                self.canvas,
+                self.bar_slots(),
+                scene::FIT_SLOTS,
+                &self.metrics,
+                index,
+                self.bar_scroll,
+            );
+        }
+        self.lay_bar();
         self.ids.ensure(self.bar.len());
         self.ids.ensure_agents(agents);
         self.windows_hover.resize(self.grid().len());
