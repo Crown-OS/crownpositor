@@ -100,6 +100,9 @@ pub enum KmsError {
 pub struct KmsState {
     pub session: LibSeatSession,
     pub libinput: Libinput,
+    /// Every libinput device that is present, so a setting that changes
+    /// while the session runs reaches the ones already plugged in.
+    pub input_devices: Vec<smithay::reexports::input::Device>,
     pub gpu_manager: KmsGpuManager,
     /// Which API allocates scanout buffers. Fixed for the session.
     pub api: GraphicsApi,
@@ -205,6 +208,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
     state.backend = BackendState::Kms(Box::new(KmsState {
         session,
         libinput: libinput.clone(),
+        input_devices: Vec::new(),
         gpu_manager,
         api,
         vulkan,
@@ -243,8 +247,20 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                 // Device defaults are applied here rather than inside
                 // `process_input_event`: that is generic over the backend, and only
                 // libinput has a device with settings on it to configure.
-                if let InputEvent::DeviceAdded { device } = &mut event {
-                    crate::input::libinput::apply_defaults(device);
+                match &mut event {
+                    InputEvent::DeviceAdded { device } => {
+                        let natural = state.config.current.input.natural_scroll;
+                        crate::input::libinput::apply_defaults(device, natural);
+                        if let Some(kms) = state.backend.kms() {
+                            kms.input_devices.push(device.clone());
+                        }
+                    }
+                    InputEvent::DeviceRemoved { device } => {
+                        if let Some(kms) = state.backend.kms() {
+                            kms.input_devices.retain(|known| known != device);
+                        }
+                    }
+                    _ => {}
                 }
                 state.process_input_event(event);
             },
