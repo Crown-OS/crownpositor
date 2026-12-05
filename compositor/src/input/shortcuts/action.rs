@@ -144,6 +144,9 @@ pub enum Action {
     TakeOverAgentWorkspace,
     /// Takes the focused monitor back from the agent workspace it shows.
     LeaveAgentWorkspace,
+    /// Takes every agent's cursor and keyboard focus away: the user's panic
+    /// button when an agent should stop right now.
+    RevokeAgents,
     /// One chord for both, the way a dedicated mission-control key behaves.
     ToggleWorkspaceView,
 
@@ -278,6 +281,7 @@ impl FromStr for Action {
             }
             "take-over-agent-workspace" => Ok(Self::TakeOverAgentWorkspace),
             "leave-agent-workspace" => Ok(Self::LeaveAgentWorkspace),
+            "revoke-agents" => Ok(Self::RevokeAgents),
             "close-workspace-view" => Ok(Self::CloseWorkspaceView),
             "toggle-workspace-view" => Ok(Self::ToggleWorkspaceView),
             "window-control-next" => Ok(Self::WindowControlNext),
@@ -344,6 +348,7 @@ mod tests {
             parse("take-over-agent-workspace"),
             Action::TakeOverAgentWorkspace
         );
+        assert_eq!(parse("revoke-agents"), Action::RevokeAgents);
         assert_eq!(parse("remove-workspace"), Action::RemoveWorkspace);
         assert_eq!(parse("android-back"), Action::AndroidBack);
     }
