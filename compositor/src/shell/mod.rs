@@ -51,6 +51,7 @@ mod tests;
 use std::{collections::HashMap, time::Instant};
 
 use smithay::{
+    backend::renderer::gles::GlesTexture,
     desktop::{
         LayerSurface, PopupManager, Window, WindowSurfaceType, layer_map_for_output,
         space::SpaceElement, utils::under_from_surface_tree,
@@ -309,6 +310,11 @@ pub struct Shell {
     offline_heads: Vec<OfflineHead>,
 
     surface_to_window: HashMap<WlSurface, WindowId>,
+    /// Every mapped window's last imported texture: a clone is a reference,
+    /// so keeping it costs nothing while the window lives — and a client
+    /// that exits or drops its buffers before destroying its toplevel still
+    /// leaves a frame the close can be drawn from.
+    last_frames: HashMap<WindowId, GlesTexture>,
     window_to_location: HashMap<WindowId, Location>,
     /// Which windows had the keyboard, across every monitor.
     focus_history: FocusHistory,
@@ -376,6 +382,7 @@ impl Shell {
             migrated: HashMap::new(),
             offline_heads: Vec::new(),
             surface_to_window: HashMap::new(),
+            last_frames: HashMap::new(),
             window_to_location: HashMap::new(),
             focus_history: FocusHistory::default(),
             keyboard_before_change: None,
@@ -913,6 +920,17 @@ impl Shell {
         self.tile(self.window_id(surface)?).map(Tile::window)
     }
 
+    /// Keeps `id`'s last imported texture, so a close whose surfaces are
+    /// already gone still has a frame to leave through.
+    pub fn note_frame(&mut self, id: WindowId, texture: GlesTexture) {
+        self.last_frames.insert(id, texture);
+    }
+
+    /// The texture `id` last committed, if any.
+    pub fn last_frame(&self, id: WindowId) -> Option<&GlesTexture> {
+        self.last_frames.get(&id)
+    }
+
     pub fn pending_unmapped(&self, surface: &WlSurface) -> bool {
         self.unmapped.iter().any(|entry| &entry.surface == surface)
     }
@@ -989,6 +1007,7 @@ impl Shell {
     /// id.
     pub fn remove_tile(&mut self, id: WindowId) -> Option<Tile> {
         self.focus_history.forget(id);
+        self.last_frames.remove(&id);
         self.detach_tile(id)
     }
 
