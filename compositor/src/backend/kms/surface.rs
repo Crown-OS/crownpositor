@@ -53,13 +53,14 @@ use smithay::{
 };
 
 use crate::rendering::{corners::CornerMemory, warp::WarpCanvases};
+use crate::utils::edid::EdidInfo;
 use crate::utils::output_setting::output_setting;
 use crate::{
     backend::{
         frame_clock::FrameClock,
         kms::{
             KmsState,
-            deep_color::{color_formats, wants_deep_color},
+            deep_color::{color_formats, wants_deep_color, wants_hdr},
             feedback::SurfaceFeedback,
             head::HeadState,
             present_watch::{PATIENCE, PresentWatch},
@@ -165,6 +166,8 @@ pub struct Surface {
     pub vrr_gate: VrrGate,
     /// Whether the formats it was built with put 10-bit ones first.
     pub deep_color: bool,
+    /// Whether it scans out BT.2100 PQ.
+    pub hdr: bool,
     /// Whether the panel is powered.
     ///
     /// A blanked output keeps its `Output`, its workspaces and its windows —
@@ -301,11 +304,9 @@ pub fn enable_head(
         },
     );
 
-    let deep_color = wants_deep_color(output_setting(
-        &config.current,
-        &head.name,
-        head.identity.as_str(),
-    ));
+    let setting = output_setting(&config.current, &head.name, head.identity.as_str());
+    let hdr = wants_hdr(setting) && head.edid.as_ref().is_some_and(EdidInfo::supports_hdr);
+    let deep_color = wants_deep_color(setting) || hdr;
     let allocator = device.create_allocator(&gbm, api, vulkan);
     let compositor = SurfaceCompositor::new(
         smithay::output::OutputModeSource::Auto(output.downgrade()),
@@ -323,7 +324,30 @@ pub fn enable_head(
     .with_context(|| format!("failed to create the DRM compositor for {}", head.name))?;
     if let Some(monitor) = shell.monitor_mut(&output) {
         monitor.color_mut().depth = ScanoutDepth::of_format(compositor.format());
+        let color = monitor.color_mut();
+        if hdr {
+            let hdr_metadata = head.edid.as_ref().and_then(|edid| edid.hdr);
+            let peak = hdr_metadata.and_then(|hdr| hdr.max_luminance).unwrap_or(1_000.0);
+            let min = hdr_metadata.and_then(|hdr| hdr.min_luminance).unwrap_or(0.0);
+            let reference = setting
+                .and_then(|setting| setting.sdr_reference_luminance)
+                .unwrap_or(203);
+            color.set_hdr(f64::from(reference), f64::from(peak), f64::from(min));
+        } else {
+            color.set_sdr();
+        }
     }
+    super::props::set_hdr(
+        &device.drm,
+        connector,
+        hdr.then(|| {
+            let hdr_metadata = head.edid.as_ref().and_then(|edid| edid.hdr);
+            (
+                hdr_metadata.and_then(|hdr| hdr.max_luminance).unwrap_or(1_000.0),
+                hdr_metadata.and_then(|hdr| hdr.min_luminance).unwrap_or(0.0),
+            )
+        }),
+    );
 
     let vrr_support = compositor
         .vrr_supported(connector)
@@ -369,6 +393,7 @@ pub fn enable_head(
             vrr_support,
             vrr_gate: VrrGate::default(),
             deep_color,
+            hdr,
             powered: true,
         },
     );

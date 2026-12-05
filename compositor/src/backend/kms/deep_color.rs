@@ -12,6 +12,7 @@ use smithay::{
     reexports::drm::control::connector,
 };
 
+use crate::utils::edid::EdidInfo;
 use crate::utils::output_setting::output_setting;
 use crate::{
     backend::kms::{KmsState, enable_configured_head, surface::disable_head},
@@ -35,18 +36,26 @@ pub fn wants_deep_color(setting: Option<&OutputSetting>) -> bool {
     setting.and_then(|setting| setting.deep_color) == Some(true)
 }
 
-/// The lit heads whose `deep_color` setting differs from what their surface
-/// was built with. What the hardware granted plays no part, so a panel that
-/// refuses 10-bit is not rebuilt on every settings edit.
+/// Whether the setting asks for HDR output, which implies 10-bit scanout.
+pub fn wants_hdr(setting: Option<&OutputSetting>) -> bool {
+    setting.and_then(|setting| setting.hdr) == Some(true)
+}
+
+/// The lit heads whose colour settings differ from what their surface was
+/// built with. What the hardware granted plays no part, so a panel that
+/// refuses 10-bit or HDR is not rebuilt on every settings edit.
 fn heads_to_rebuild(kms: &KmsState, config: &Config) -> Vec<(DrmNode, connector::Handle)> {
     kms.devices
         .iter()
         .flat_map(|(node, device)| {
             device.heads.values().filter_map(move |head| {
                 let surface = device.surfaces.get(&head.state.crtc()?)?;
-                let wanted =
-                    wants_deep_color(output_setting(config, &head.name, head.identity.as_str()));
-                (surface.deep_color != wanted).then_some((*node, head.connector))
+                let setting = output_setting(config, &head.name, head.identity.as_str());
+                let hdr =
+                    wants_hdr(setting) && head.edid.as_ref().is_some_and(EdidInfo::supports_hdr);
+                let deep_color = wants_deep_color(setting) || hdr;
+                (surface.deep_color != deep_color || surface.hdr != hdr)
+                    .then_some((*node, head.connector))
             })
         })
         .collect()
@@ -87,5 +96,17 @@ mod tests {
         assert!(!wants_deep_color(Some(&chosen(Some(false)))));
         assert!(!wants_deep_color(Some(&chosen(None))));
         assert!(!wants_deep_color(None));
+    }
+
+    #[test]
+    fn only_an_explicit_choice_asks_for_hdr() {
+        let chosen = |hdr| OutputSetting {
+            hdr,
+            ..OutputSetting::default()
+        };
+        assert!(wants_hdr(Some(&chosen(Some(true)))));
+        assert!(!wants_hdr(Some(&chosen(Some(false)))));
+        assert!(!wants_hdr(Some(&chosen(None))));
+        assert!(!wants_hdr(None));
     }
 }
