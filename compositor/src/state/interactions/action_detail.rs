@@ -24,6 +24,7 @@ pub fn action_detail(action: &Action) -> Cow<'static, str> {
         Action::AgentWorkspace(_) => "agent-workspace",
         Action::TakeOverAgentWorkspace => "take-over-agent-workspace",
         Action::LeaveAgentWorkspace => "leave-agent-workspace",
+        Action::RevokeAgents => "revoke-agents",
         Action::MoveWindowToWorkspace { .. } => "move-to-workspace",
         Action::MoveWorkspaceToOutput(_) => "move-workspace-to-output",
         Action::CreateWorkspace => "create-workspace",

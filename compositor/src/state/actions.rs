@@ -11,6 +11,7 @@ use config::{Config, Update, repeat_info};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
     crownos_background_effects::Capability as CrownosEffectCapability,
+    crownos_agent_cursor::RevokeReason as AgentRevokeReason,
     crownos_context::{InteractionKind, RevokeReason},
 };
 
@@ -232,6 +233,9 @@ impl State {
                 if let Some(viewer) = self.focused_agent_view() {
                     self.leave_agent_view(viewer);
                 }
+            }
+            Action::RevokeAgents => {
+                self.revoke_agents(AgentRevokeReason::User);
             }
             Action::CloseWorkspaceView => self.shell.close_overviews(),
             Action::ToggleWorkspaceView => self.shell.toggle_overview(),
