@@ -7,7 +7,7 @@ use smithay::{
     },
     utils::{Logical, Serial, Size},
     wayland::{
-        compositor::with_states,
+        compositor::{BufferAssignment, SurfaceAttributes, with_states},
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
@@ -275,6 +275,18 @@ impl State {
         if !self.shell.pending_unmapped(surface) {
             return None;
         }
+        // A null-buffer commit unmaps rather than maps: the window waits in
+        // `unmapped` for the next real buffer, which maps it again through a
+        // fresh initial configure.
+        let buffered = with_states(surface, |states| {
+            matches!(
+                states.cached_state.get::<SurfaceAttributes>().current().buffer,
+                Some(BufferAssignment::NewBuffer(_))
+            )
+        });
+        if !buffered {
+            return None;
+        }
 
         let unmapped = self.shell.take_unmapped(surface)?;
         let toplevel = unmapped.window.toplevel()?.clone();
@@ -530,6 +542,44 @@ fn size_hints(surface: &WlSurface) -> (Size<i32, Logical>, Size<i32, Logical>) {
         let current = cached.current();
         (current.min_size, current.max_size)
     })
+}
+
+/// Unmaps a shown toplevel whose client committed a null buffer.
+///
+/// GTK, Qt and Chromium hide a dialog this way, sometimes long before they
+/// destroy it — and the portal file chooser stays hidden forever. The tile
+/// has no content anymore, so it leaves the layout and the window waits in
+/// `unmapped` for a re-show, which maps it again through [`map_pending`].
+/// Runs before `on_commit_buffer_handler`, while the last texture is still
+/// alive, so the close animation can be drawn from the last frame.
+pub fn unmap_hidden_toplevel(state: &mut State, surface: &WlSurface) {
+    let hidden = with_states(surface, |states| {
+        matches!(
+            states.cached_state.get::<SurfaceAttributes>().current().buffer,
+            Some(BufferAssignment::Removed)
+        )
+    });
+    if !hidden {
+        return;
+    }
+    let Some(id) = state.shell.window_id(surface) else {
+        return;
+    };
+    let Some(window) = state
+        .shell
+        .window_for_surface(surface)
+        .filter(|window| window.toplevel().is_some())
+        .cloned()
+    else {
+        return;
+    };
+    state.shell.forget_carried(id);
+    if !state.close_window(id) {
+        state.shell.remove_tile(id);
+    }
+    state.shell.push_unmapped(window, surface.clone());
+    state.shell.menus.forget(id);
+    state.queue_redraw();
 }
 
 /// Sends the initial configure once a surface has committed for the first time.

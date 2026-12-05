@@ -37,6 +37,10 @@ impl CompositorHandler for State {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        // A toplevel hidden with a null buffer unmaps while its last texture
+        // is still alive, so the close animation can be drawn from it.
+        xdg_shell::unmap_hidden_toplevel(self, surface);
+
         on_commit_buffer_handler::<Self>(surface);
 
         if !is_sync_subsurface(surface)
