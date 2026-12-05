@@ -294,6 +294,7 @@ impl State {
 
         tracing::debug!(?target, "keyboard focus moved");
         self.report_keyboard_focus(target.as_ref());
+        self.boost_focused(target.as_ref());
         // `wl_data_device.selection` must reach a client before its
         // `wl_keyboard.enter`, and smithay only reports focus after the enter.
         let seat = self.wayland.seat.clone();
