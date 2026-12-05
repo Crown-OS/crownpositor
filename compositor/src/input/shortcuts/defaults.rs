@@ -161,6 +161,8 @@ pub fn bindings() -> impl Iterator<Item = (Keybind, Action)> {
         (SUPER_CTRL, KeyCode::H, Action::ResizeSplit(-0.05)),
         (SUPER, KeyCode::P, Action::PromoteDemote),
         (SUPER_SHIFT, KeyCode::R, Action::ResetSize),
+        // The panic button: every agent's cursor and focus, gone.
+        (SUPER_SHIFT, KeyCode::A, Action::RevokeAgents),
         // The three edges Windows snaps to, on the arrows that point at them.
         (
             SUPER,
