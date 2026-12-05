@@ -31,7 +31,9 @@ void main() {
         discard;
     }
 
-    float lod = blur.x * MAX_LOD;
+    // Strength squared: the last stretch of a linear fade still looks
+    // frosted, while the tail of a squared one reads as clear.
+    float lod = blur.x * blur.x * MAX_LOD;
     vec2 reach = SPREAD * (exp2(lod) - 1.0) / vec2(textureSize(tex, 0));
     vec4 sum = vec4(0.0);
     for (int i = 0; i < TAPS; i++) {

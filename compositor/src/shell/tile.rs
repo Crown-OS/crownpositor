@@ -629,7 +629,14 @@ impl Tile {
             self.anim.follow(rect);
         } else {
             self.anim.retarget(rect);
-            if self.needs_configure() && self.content_size() != self.window.geometry().size {
+            // Only a size change frosts: a move never redraws the content,
+            // so frosting it would blur a buffer that is already right — and
+            // for a client-sized window no configure comes, which would hold
+            // the frost for the whole grace period.
+            if resized
+                && self.needs_configure()
+                && self.content_size() != self.window.geometry().size
+            {
                 self.resize_blur.start();
             }
         }
@@ -641,14 +648,28 @@ impl Tile {
     }
 
     pub fn step_resize_blur(&mut self, dt: f32) {
-        let progress = if !self.anim.is_sized() {
-            ResizeProgress::Moving
-        } else if self.window.geometry().size == self.content_size() {
+        let progress = if self.client_drew_the_size() || self.anim.nearly_sized() {
             ResizeProgress::Arrived
+        } else if !self.anim.is_sized() {
+            ResizeProgress::Moving
         } else {
             ResizeProgress::AwaitingClient
         };
         self.resize_blur.step(dt, progress);
+    }
+
+    /// Whether the client's geometry is close enough to the size it was
+    /// given. Clients with size increments, min/max clamps or fractional
+    /// scaling never match it exactly, so an exact test would hold the frost
+    /// for the whole grace period every time.
+    fn client_drew_the_size(&self) -> bool {
+        /// How far either edge of the drawn geometry may sit from the given
+        /// size: a terminal's cell increment and a fractional-scale rounding
+        /// both fit in it, and this much stale content is not visible.
+        const TOLERANCE: i32 = 8;
+        let geometry = self.window.geometry().size;
+        let target = self.content_size();
+        (geometry.w - target.w).abs() <= TOLERANCE && (geometry.h - target.h).abs() <= TOLERANCE
     }
 
     /// Places a window without animating, for its first frame.
@@ -959,6 +980,16 @@ impl TileAnim {
     pub fn is_sized(&self) -> bool {
         (self.w.position - self.w.target).abs() < 1.0
             && (self.h.position - self.h.target).abs() < 1.0
+    }
+
+    /// Whether the size is close enough to its target that the last stretch
+    /// is not visible: the resize frost may clear on this instead of waiting
+    /// out the spring's final pixels.
+    pub fn nearly_sized(&self) -> bool {
+        let near = |spring: &Spring| {
+            (spring.position - spring.target).abs() <= 0.05 * spring.target.max(1.0)
+        };
+        near(&self.w) && near(&self.h)
     }
 
     pub fn at_rest(&self) -> bool {

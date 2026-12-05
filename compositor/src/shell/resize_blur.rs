@@ -41,7 +41,9 @@ impl Default for ResizeBlur {
 
 impl ResizeBlur {
     pub fn start(&mut self) {
-        self.held = Some(0.0);
+        // A resize mid-hold keeps the wait already counted: resetting it
+        // would let back-to-back relayouts push the clear back forever.
+        self.held.get_or_insert(0.0);
         self.strength.set_profile(SpringProfile::SNAPPY);
         self.strength.set_target(1.0);
     }
@@ -59,7 +61,9 @@ impl ResizeBlur {
         };
         if clear {
             self.held = None;
-            self.strength.set_profile(SpringProfile::SMOOTH);
+            // SNAPPY, not SMOOTH: a critically damped fade leaves the content
+            // visibly frosted through a long tail after the resize is over.
+            self.strength.set_profile(SpringProfile::SNAPPY);
             self.strength.set_target(0.0);
         }
     }
