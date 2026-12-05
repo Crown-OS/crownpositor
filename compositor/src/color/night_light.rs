@@ -118,12 +118,10 @@ mod tests {
     const SIZE: u32 = 256;
 
     fn ramps(size: u32, dim: f64, display: &Display) -> Option<GammaRamps> {
-        OutputColor {
-            warmth: warmth(display),
-            dim,
-            ..OutputColor::new(false)
-        }
-        .ramps(size)
+        let mut color = OutputColor::new(false);
+        color.warmth = warmth(display);
+        color.dim = dim;
+        color.ramps(size)
     }
 
     /// The single ramp every output shared before colour was per output,

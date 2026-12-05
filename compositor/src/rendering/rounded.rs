@@ -25,7 +25,7 @@ use smithay::{
 };
 
 use crate::{
-    color::pipeline::SurfaceTransform,
+    color::pipeline::{OutputEncoding, SurfaceTransform},
     rendering::{
         blur::{BlurBackdrop, BlurSession, Glass, GlassGlyph, GlassHandoff, GlassKind},
         color::ColorConversions,
@@ -71,7 +71,7 @@ pub struct Rounded<E> {
     reshaped: bool,
     /// Set when `program` is the colour-converting variant, which this
     /// surface's image description needs to reach the output's encoding.
-    color: Option<SurfaceTransform>,
+    color: Option<(SurfaceTransform, OutputEncoding)>,
 }
 
 impl<E> Rounded<E> {
@@ -92,9 +92,14 @@ impl<E> Rounded<E> {
         }
     }
 
-    fn converting(mut self, program: GlesTexProgram, transform: SurfaceTransform) -> Self {
+    fn converting(
+        mut self,
+        program: GlesTexProgram,
+        transform: SurfaceTransform,
+        output: OutputEncoding,
+    ) -> Self {
         self.program = Some(program);
-        self.color = Some(transform);
+        self.color = Some((transform, output));
         self
     }
 
@@ -120,9 +125,9 @@ impl<E> Rounded<E> {
             RoundedCornerShader::resample(src, dst, transform),
         );
         let uniforms = match self.color {
-            Some(color) => clip
+            Some((color, output)) => clip
                 .into_iter()
-                .chain(ColorConvertShader::uniform_values(color))
+                .chain(ColorConvertShader::uniform_values(color, &output))
                 .collect(),
             None => clip.to_vec(),
         };
@@ -294,7 +299,9 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
         let program = RoundedCornerShader::get(renderer.gles());
         let rounded = Rounded::new(element, program, shape, radius, reshaped);
         let rounded = match conversion.zip(ColorConvertShader::get(renderer.gles())) {
-            Some((conversion, program)) => rounded.converting(program, conversion.transform),
+            Some((conversion, program)) => {
+                rounded.converting(program, conversion.transform, *self.colors.output())
+            }
             None => rounded,
         };
         Some(Decorated::Window(rounded))
