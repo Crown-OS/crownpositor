@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use smithay::backend::renderer::element::Id;
 
-use crate::color::pipeline::SurfaceTransform;
+use crate::color::pipeline::{OutputEncoding, SurfaceTransform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conversion {
@@ -18,18 +18,57 @@ pub struct Conversion {
     pub description: u64,
 }
 
-#[derive(Debug, Default)]
-pub struct ColorConversions(HashMap<Id, Conversion>);
+#[derive(Debug)]
+pub struct ColorConversions {
+    conversions: HashMap<Id, Conversion>,
+    /// What an undescribed surface converts with. Set on an HDR output, whose
+    /// framebuffer no longer holds the SDR encoding undescribed surfaces are
+    /// defined to be.
+    fallback: Option<Conversion>,
+    /// What the framebuffer encodes, for the shader's encode half.
+    output: OutputEncoding,
+}
 
 impl ColorConversions {
+    pub fn new(
+        conversions: HashMap<Id, Conversion>,
+        fallback: Option<Conversion>,
+        output: OutputEncoding,
+    ) -> Self {
+        Self {
+            conversions,
+            fallback,
+            output,
+        }
+    }
+
     pub fn get(&self, id: &Id) -> Option<Conversion> {
-        self.0.get(id).copied()
+        self.conversions.get(id).copied().or(self.fallback)
+    }
+
+    /// What the framebuffer encodes, for the shader's encode half.
+    pub fn output(&self) -> &OutputEncoding {
+        &self.output
+    }
+}
+
+impl Default for ColorConversions {
+    fn default() -> Self {
+        Self {
+            conversions: HashMap::new(),
+            fallback: None,
+            output: OutputEncoding::sdr(),
+        }
     }
 }
 
 impl FromIterator<(Id, Conversion)> for ColorConversions {
     fn from_iter<I: IntoIterator<Item = (Id, Conversion)>>(iter: I) -> Self {
-        Self(iter.into_iter().collect())
+        Self {
+            conversions: iter.into_iter().collect(),
+            fallback: None,
+            output: OutputEncoding::sdr(),
+        }
     }
 }
 
