@@ -16,6 +16,7 @@ mod control;
 mod cursor;
 mod dispatch;
 mod display;
+mod dmem;
 pub mod driven_seat;
 pub mod guest_seats;
 mod idle;
@@ -97,6 +98,8 @@ pub struct State {
     pub lock: lock_screen::LockScreenState,
     /// What `org.freedesktop.ScreenSaver` clients hold the screen on for.
     pub screensaver_holds: idle::ScreenSaverHolds,
+    /// The cgroup the focused app's device-memory protection is on.
+    pub(crate) dmem: dmem::Dmem,
     /// Every mapped window as the agent daemon, the context engine and
     /// crownplugind see it, and which windows are off limits to captures.
     pub windows: windows::WindowDirectory,
@@ -236,6 +239,7 @@ impl State {
             virtual_outputs: VirtualOutputs::default(),
             lock: lock_screen::LockScreenState::default(),
             screensaver_holds: idle::ScreenSaverHolds::default(),
+            dmem: dmem::Dmem::new(),
             windows: windows::WindowDirectory::new(&visual_context_rules),
             agent_prompts: agent_access::PendingPrompts::default(),
             context_prompts: agent_access::PendingPrompts::default(),
