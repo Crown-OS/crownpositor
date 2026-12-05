@@ -1,5 +1,8 @@
 use smithay::{
-    backend::renderer::utils::on_commit_buffer_handler,
+    backend::renderer::{
+        Renderer,
+        utils::{RendererSurfaceStateUserData, on_commit_buffer_handler},
+    },
     reexports::wayland_server::{
         Client,
         protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
@@ -8,6 +11,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
+            with_states,
         },
     },
 };
@@ -50,6 +54,30 @@ impl CompositorHandler for State {
             && let Some(window) = self.shell.window_for_surface(&root_surface(surface))
         {
             window.on_commit();
+        }
+
+        // Keep every mapped window's last imported texture: a client that
+        // exits, or drops its buffers before destroying the toplevel, still
+        // gets a close drawn from this frame.
+        let root = root_surface(surface);
+        if let Some(id) = self.shell.window_id(&root) {
+            let frame = self
+                .backend
+                .with_gles(|renderer| {
+                    with_states(&root, |states| {
+                        states
+                            .data_map
+                            .get::<RendererSurfaceStateUserData>()?
+                            .lock()
+                            .ok()?
+                            .texture(renderer.context_id())
+                            .cloned()
+                    })
+                })
+                .flatten();
+            if let Some(frame) = frame {
+                self.shell.note_frame(id, frame);
+            }
         }
 
         xdg_shell::handle_commit(self, surface, committed);

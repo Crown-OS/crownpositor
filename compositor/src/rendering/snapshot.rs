@@ -73,6 +73,16 @@ impl Snapshot {
             id: Id::new(),
         })
     }
+
+    /// A window's last frame straight from its buffer, for a close whose
+    /// surfaces were already gone — cropped only by the rect it is drawn
+    /// into, since there is no geometry left to crop it with.
+    pub fn from_texture(texture: GlesTexture) -> Self {
+        Self {
+            texture,
+            id: Id::new(),
+        }
+    }
 }
 
 /// A snapshot drawn into `geometry`, cut to what of it is visible.
