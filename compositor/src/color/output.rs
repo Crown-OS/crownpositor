@@ -5,10 +5,22 @@
 //! they change no description. The HDR follow-up changes
 //! [`OutputColor::description`] and moves both into the shader pass.
 
-use protocols::{color_management::record::DescriptionKind, gamma_control::GammaRamps};
+use protocols::{
+    color_management::{
+        math::named,
+        record::{
+            DescriptionKind, Luminances, NamedPrimaries, NamedTransferFunction,
+            ParametricDescription, PrimariesSpec, TransferFunction,
+        },
+    },
+    gamma_control::GammaRamps,
+};
 use smithay::backend::allocator::Fourcc;
 
-use super::{night_light, pipeline::output_encoding};
+use super::{
+    night_light,
+    pipeline::{OutputEncoding, output_encoding},
+};
 
 /// Bits per colour channel in the buffers an output scans out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +58,13 @@ pub struct OutputColor {
     pub depth: ScanoutDepth,
     /// The EDID claims a PQ or HLG transfer function.
     pub hdr_capable: bool,
+    /// HDR output is on: the framebuffer scans out BT.2020 PQ.
+    hdr: bool,
+    /// The cd/m² SDR white maps to in HDR mode. BT.2408 says 203.
+    sdr_reference: f64,
+    /// The panel's peak and black level in HDR mode, from its EDID.
+    peak: f64,
+    min: f64,
 }
 
 impl OutputColor {
@@ -55,13 +74,66 @@ impl OutputColor {
             dim: 1.0,
             depth: ScanoutDepth::default(),
             hdr_capable,
+            hdr: false,
+            sdr_reference: 203.0,
+            peak: 1_000.0,
+            min: 0.0,
+        }
+    }
+
+    /// The luminances HDR mode drives the panel at. `true` when that changes
+    /// what the output describes, so its clients can hear of it.
+    pub fn set_hdr(&mut self, sdr_reference: f64, peak: f64, min: f64) -> bool {
+        let changed = !self.hdr
+            || self.sdr_reference != sdr_reference
+            || self.peak != peak
+            || self.min != min;
+        self.hdr = true;
+        self.sdr_reference = sdr_reference;
+        self.peak = peak;
+        self.min = min;
+        changed
+    }
+
+    /// Turns HDR output off. `true` when that changes anything.
+    pub fn set_sdr(&mut self) -> bool {
+        std::mem::replace(&mut self.hdr, false)
+    }
+
+    /// Whether the framebuffer scans out BT.2020 PQ.
+    pub fn hdr(&self) -> bool {
+        self.hdr
+    }
+
+    /// How the framebuffer is encoded.
+    pub fn encoding(&self) -> OutputEncoding {
+        if self.hdr {
+            OutputEncoding::hdr(self.sdr_reference as f32, self.peak as f32, self.min as f32)
+        } else {
+            OutputEncoding::sdr()
         }
     }
 
     /// What the output scans out, and so what its surfaces should render
     /// into.
     pub fn description(&self) -> DescriptionKind {
-        output_encoding()
+        if !self.hdr {
+            return output_encoding();
+        }
+        let luminances = Luminances {
+            min_scaled: (self.min * 10_000.0).round() as u32,
+            max: 10_000,
+            reference: self.sdr_reference.round().max(1.0) as u32,
+        };
+        DescriptionKind::Parametric(ParametricDescription {
+            primaries: PrimariesSpec::Named(NamedPrimaries::Bt2020),
+            transfer: TransferFunction::Named(NamedTransferFunction::St2084Pq),
+            luminances,
+            target_primaries: named::BT2020,
+            target_luminance: (luminances.min_scaled, self.peak.round() as u32),
+            max_cll: Some(self.peak.round() as u32),
+            max_fall: None,
+        })
     }
 
     /// Whether clients watching the output must hear of a new description.
@@ -70,8 +142,13 @@ impl OutputColor {
     }
 
     /// The gamma ramps of `size` entries for this output, or `None` when it
-    /// asks for nothing and a gamma client may keep the output.
+    /// asks for nothing and a gamma client may keep the output. A ramp is a
+    /// curve over the scanout signal, which would distort PQ, so HDR outputs
+    /// take none.
     pub fn ramps(&self, size: u32) -> Option<GammaRamps> {
+        if self.hdr {
+            return None;
+        }
         night_light::ramps(size, self.warmth, self.dim)
     }
 }

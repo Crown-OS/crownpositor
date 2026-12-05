@@ -13,6 +13,14 @@ uniform float luminance_scale;
 uniform float headroom;
 // Source primaries onto the output's, column-major.
 uniform mat3 primaries;
+// The output's curve: TF_POWER or TF_ST2084_PQ.
+uniform int out_kind;
+// The power curve's exponent; unused for PQ.
+uniform float out_param;
+// The cd/m² a linear 1.0 encodes.
+uniform float out_reference;
+// The content peak the output shows, over its reference white.
+uniform float out_headroom;
 
 #define TF_LINEAR         0
 #define TF_POWER          1
@@ -103,15 +111,28 @@ vec3 decode(vec3 v) {
     return v;
 }
 
+// SMPTE ST 2084, from absolute cd/m².
+vec3 nits_to_pq(vec3 nits) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+
+    vec3 y = clamp(nits / 10000.0, 0.0, 1.0);
+    vec3 ym1 = pow(y, vec3(m1));
+    return pow((c1 + c2 * ym1) / (1.0 + c3 * ym1), vec3(m2));
+}
+
 // Identity up to the knee, then an extended Reinhard shoulder joined with
-// matching slope that lands the content's peak on 1.0. Driven by the
-// brightest channel so all three scale alike and hue survives.
+// matching slope that lands the content's peak on the output's headroom.
+// Driven by the brightest channel so all three scale alike and hue survives.
 vec3 tone_map(vec3 light) {
     float brightest = max(max(light.r, light.g), light.b);
-    if (headroom <= 1.0 || brightest <= TONE_KNEE) {
+    if (headroom <= out_headroom || brightest <= TONE_KNEE) {
         return light;
     }
-    float span = 1.0 - TONE_KNEE;
+    float span = out_headroom - TONE_KNEE;
     float over = (brightest - TONE_KNEE) / span;
     float white = (headroom - TONE_KNEE) / span;
     float mapped = TONE_KNEE + span * over * (1.0 + over / (white * white)) / (1.0 + over);
@@ -127,6 +148,11 @@ vec4 convert_color(vec4 premultiplied) {
     }
     vec3 light = primaries * (decode(premultiplied.rgb / a) * luminance_scale);
     light = tone_map(max(light, 0.0));
-    vec3 encoded = pow(clamp(light, 0.0, 1.0), vec3(1.0 / OUTPUT_GAMMA));
+    vec3 encoded;
+    if (out_kind == TF_ST2084_PQ) {
+        encoded = nits_to_pq(light * out_reference);
+    } else {
+        encoded = pow(clamp(light / out_headroom, 0.0, 1.0), vec3(1.0 / out_param));
+    }
     return vec4(encoded * a, a);
 }
