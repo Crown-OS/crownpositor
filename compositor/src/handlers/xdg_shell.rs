@@ -271,19 +271,16 @@ impl State {
     }
 
     /// Promotes a pending toplevel once its first buffer lands.
-    pub fn map_pending(&mut self, surface: &WlSurface) -> Option<WindowId> {
+    ///
+    /// `buffered` comes from [`commits_new_buffer`], read before
+    /// `on_commit_buffer_handler` consumes the commit's buffer assignment.
+    pub fn map_pending(&mut self, surface: &WlSurface, buffered: bool) -> Option<WindowId> {
         if !self.shell.pending_unmapped(surface) {
             return None;
         }
         // A null-buffer commit unmaps rather than maps: the window waits in
         // `unmapped` for the next real buffer, which maps it again through a
         // fresh initial configure.
-        let buffered = with_states(surface, |states| {
-            matches!(
-                states.cached_state.get::<SurfaceAttributes>().current().buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
-        });
         if !buffered {
             return None;
         }
@@ -544,6 +541,20 @@ fn size_hints(surface: &WlSurface) -> (Size<i32, Logical>, Size<i32, Logical>) {
     })
 }
 
+/// Whether this commit attaches a new buffer.
+///
+/// Read in `commit` before `on_commit_buffer_handler`, which consumes the
+/// assignment: afterwards `current().buffer` is always `None`, so a check
+/// done later never sees `NewBuffer`.
+pub fn commits_new_buffer(surface: &WlSurface) -> bool {
+    with_states(surface, |states| {
+        matches!(
+            states.cached_state.get::<SurfaceAttributes>().current().buffer,
+            Some(BufferAssignment::NewBuffer(_))
+        )
+    })
+}
+
 /// Unmaps a shown toplevel whose client committed a null buffer.
 ///
 /// GTK, Qt and Chromium hide a dialog this way, sometimes long before they
@@ -583,14 +594,17 @@ pub fn unmap_hidden_toplevel(state: &mut State, surface: &WlSurface) {
 }
 
 /// Sends the initial configure once a surface has committed for the first time.
-pub fn handle_commit(state: &mut State, surface: &WlSurface) {
-    state.map_pending(surface);
+pub fn handle_commit(state: &mut State, surface: &WlSurface, buffered: bool) {
+    state.map_pending(surface, buffered);
 
-    if let Some(toplevel) = state
+    let toplevel = state
         .shell
         .window_for_surface(surface)
         .and_then(Window::toplevel)
         .cloned()
+        .or_else(|| state.shell.pending_toplevel(surface));
+
+    if let Some(toplevel) = toplevel
     {
         let initial_configure_sent = with_states(surface, |states| {
             states
