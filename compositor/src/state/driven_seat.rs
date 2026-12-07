@@ -20,7 +20,7 @@ use smithay::{
 };
 
 use crate::{
-    handlers::seat::KeyboardFocusTarget,
+    handlers::seat::{KeyboardFocusTarget, PointerFocusTarget},
     state::State,
     utils::{
         consent_surface::is_consent_target,
@@ -38,6 +38,19 @@ const REPEAT_RATE: i32 = 65;
 pub struct Confinement {
     pub output: OutputId,
     pub bounds: Rectangle<i32, Logical>,
+}
+
+/// Which half of a driven seat is focused outside its output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EscapedFocus {
+    pub keyboard: bool,
+    pub pointer: bool,
+}
+
+impl EscapedFocus {
+    pub fn any(self) -> bool {
+        self.keyboard || self.pointer
+    }
 }
 
 pub struct DrivenSeat {
@@ -115,8 +128,9 @@ impl State {
                     if state == ButtonState::Pressed {
                         driven.held_buttons.insert(button);
                         self.focus_under_driven(driven, &keyboard, serial, confinement);
-                    } else {
-                        driven.held_buttons.remove(&button);
+                    } else if !driven.held_buttons.remove(&button) {
+                        // Released already, when the focus left the output.
+                        continue;
                     }
                     pointer.button(
                         self,
@@ -142,8 +156,8 @@ impl State {
                             let serial = SERIAL_COUNTER.next_serial();
                             self.focus_under_driven(driven, &keyboard, serial, confinement);
                         }
-                    } else {
-                        driven.held_keys.remove(&key);
+                    } else if !driven.held_keys.remove(&key) {
+                        continue;
                     }
                     self.driven_key(&keyboard, key, seat_key(state), time);
                 }
@@ -234,6 +248,111 @@ impl State {
         };
         keyboard.set_focus(self, Some(KeyboardFocusTarget::Window(window)), serial);
         driven.focus = Some(id);
+    }
+
+    /// Which of the seat's keyboard and pointer is on something outside `output`: a window
+    /// that moved away or closed, or anything at all when the seat has no output now.
+    pub(crate) fn driven_focus_escaped(
+        &self,
+        driven: &DrivenSeat,
+        output: Option<OutputId>,
+    ) -> EscapedFocus {
+        let window_inside = |id: WindowId| {
+            output.is_some_and(|output| {
+                self.shell
+                    .location(id)
+                    .is_some_and(|location| location.output == output)
+            })
+        };
+        let keyboard = driven.focus.is_some_and(|id| !window_inside(id))
+            || driven
+                .seat
+                .get_keyboard()
+                .and_then(|keyboard| keyboard.current_focus())
+                .is_some_and(|target| match target {
+                    KeyboardFocusTarget::Window(window) => {
+                        !self.window_id_of(&window).is_some_and(window_inside)
+                    }
+                    _ => true,
+                });
+        let pointer = driven
+            .seat
+            .get_pointer()
+            .and_then(|pointer| pointer.current_focus())
+            .is_some_and(|target| match &target {
+                PointerFocusTarget::Window { window, .. }
+                | PointerFocusTarget::Decoration { window } => {
+                    !self.window_id_of(window).is_some_and(window_inside)
+                }
+                PointerFocusTarget::LayerShell { layer, .. } => !output.is_some_and(|output| {
+                    self.shell
+                        .output_for_layer(layer.wl_surface())
+                        .and_then(|layer_output| self.shell.monitor(layer_output))
+                        .is_some_and(|monitor| monitor.id() == output)
+                }),
+                PointerFocusTarget::LockScreen { .. } => true,
+            });
+        EscapedFocus { keyboard, pointer }
+    }
+
+    /// Takes the seat's keyboard or pointer off whatever left its output, and lets go of the
+    /// keys or buttons it held there. The focus goes first, so a window outside hears `leave`
+    /// and never a release it could act on as a key or a click; an implicit grab is dropped
+    /// for the same reason. The agent or guest picks a new focus with its next press.
+    pub(crate) fn drop_escaped_driven_focus(
+        &mut self,
+        driven: &mut DrivenSeat,
+        escaped: EscapedFocus,
+    ) {
+        let time = frame_time(0);
+        if escaped.pointer
+            && let Some(pointer) = driven.seat.get_pointer()
+        {
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            pointer.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location: driven.position,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            for button in driven.held_buttons.drain() {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                        button,
+                        state: SeatButton::Released,
+                    },
+                );
+            }
+            pointer.frame(self);
+        }
+        if escaped.keyboard
+            && let Some(keyboard) = driven.seat.get_keyboard()
+        {
+            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            let held: Vec<u32> = driven.held_keys.drain().collect();
+            for key in held {
+                self.driven_key(&keyboard, key, SeatKey::Released, time);
+            }
+            driven.focus = None;
+        }
+    }
+
+    /// [`Self::drop_escaped_driven_focus`] for whatever escaped `output`.
+    pub(crate) fn confine_driven_focus(
+        &mut self,
+        driven: &mut DrivenSeat,
+        output: Option<OutputId>,
+    ) {
+        let escaped = self.driven_focus_escaped(driven, output);
+        if escaped.any() {
+            self.drop_escaped_driven_focus(driven, escaped);
+        }
     }
 
     /// Releases whatever the seat held, drops its focus and removes its global.
