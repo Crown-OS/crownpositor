@@ -326,8 +326,18 @@ impl Workspace {
             self.focus = Some(id);
             self.dirty.focus = true;
         }
+        self.lift_if_floating(id);
         self.dirty.layout = true;
         Ok(replaced)
+    }
+
+    /// Moves window `id` to the top of the floating windows when it floats
+    /// but still sits among the tiled ones, where [`Self::push_tile`] would
+    /// have put it.
+    pub(super) fn lift_if_floating(&mut self, id: WindowId) {
+        if let Some(index) = self.tiles.iter().position(|tile| tile.id() == id) {
+            lift_floating(&mut self.tiles, index, Tile::floats);
+        }
     }
 
     /// Every window, most recently focused first.
@@ -536,5 +546,46 @@ impl std::fmt::Debug for Workspace {
             .field("tiles", &self.tiles.len())
             .field("focus", &self.focus)
             .finish_non_exhaustive()
+    }
+}
+
+/// Moves the entry at `index` to the end of `entries` when it floats and an
+/// entry that does not float comes after it. Floating entries stay after all
+/// the others, so they draw and take input above them.
+fn lift_floating<T>(entries: &mut Vec<T>, index: usize, floats: impl Fn(&T) -> bool) {
+    let below_a_tiled_entry = entries.get(index).is_some_and(&floats)
+        && entries.iter().skip(index + 1).any(|entry| !floats(entry));
+    if below_a_tiled_entry {
+        let entry = entries.remove(index);
+        entries.push(entry);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lift_floating;
+
+    fn floats(entry: &(char, bool)) -> bool {
+        entry.1
+    }
+
+    #[test]
+    fn a_floating_entry_among_tiled_ones_moves_to_the_top() {
+        let mut entries = vec![('a', false), ('b', true), ('c', false), ('d', true)];
+        lift_floating(&mut entries, 1, floats);
+        assert_eq!(
+            entries,
+            vec![('a', false), ('c', false), ('d', true), ('b', true)]
+        );
+    }
+
+    #[test]
+    fn entries_already_in_place_stay() {
+        let in_place = vec![('a', false), ('b', false), ('c', true), ('d', true)];
+        for index in 0..=in_place.len() {
+            let mut entries = in_place.clone();
+            lift_floating(&mut entries, index, floats);
+            assert_eq!(entries, in_place, "index {index}");
+        }
     }
 }
