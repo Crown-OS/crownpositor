@@ -19,7 +19,7 @@ use wayland_server::{delegate_dispatch, delegate_global_dispatch};
 
 use crate::{
     handlers::seat::KeyboardFocusTarget,
-    shell::{android::AndroidWindow, tile::Tile},
+    shell::{Shell, android::AndroidWindow, tile::Tile},
     state::State,
     utils::id::WindowId,
 };
@@ -89,8 +89,9 @@ impl State {
     }
 
     /// The placeholder an Android task window takes the place of as it maps:
-    /// the daemon's splash for the same app_id, marked in the last two
-    /// minutes. Consumes the mark.
+    /// the daemon's mapped splash for the same app_id, marked in the last
+    /// two minutes. Consumes the mark. A splash that has not mapped yet keeps
+    /// its mark, for a later window of the app.
     pub(super) fn placeholder_for(
         &mut self,
         toplevel: &ToplevelSurface,
@@ -99,9 +100,11 @@ impl State {
         let app_id = app_id?;
         let android_shell = &mut self.wayland.android_shell_state;
         android_shell.details(toplevel.xdg_toplevel())?;
-        let placeholder = android_shell.take_placeholder(app_id, Instant::now())?;
-        let surface = self.shell.xdg_shell_state.get_toplevel(&placeholder)?;
-        self.shell.window_id(surface.wl_surface())
+        let shell = &self.shell;
+        let placeholder = android_shell.take_placeholder(app_id, Instant::now(), |splash| {
+            mapped_window(shell, splash).is_some()
+        })?;
+        mapped_window(shell, &placeholder)
     }
 
     /// Puts `tile` in `placeholder`'s place, in its state, and closes the
@@ -137,6 +140,12 @@ impl State {
             Err(tile) => Some(*tile),
         }
     }
+}
+
+/// The window of `toplevel` in the shell, once it has mapped.
+fn mapped_window(shell: &Shell, toplevel: &XdgToplevel) -> Option<WindowId> {
+    let surface = shell.xdg_shell_state.get_toplevel(toplevel)?;
+    shell.window_id(surface.wl_surface())
 }
 
 delegate_global_dispatch!(State: [CrownosAndroidShellManagerV1: AndroidShellGlobalData] => AndroidShellState);

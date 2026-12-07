@@ -25,15 +25,22 @@ impl<T> Placeholders<T> {
     }
 
     /// The placeholder waiting for `app_id`, if it was marked less than
-    /// [`PLACEHOLDER_LIFETIME`] ago. Consumes the mark, so only the app's
-    /// first window takes its place.
-    pub fn take(&mut self, app_id: &str, now: Instant) -> Option<T> {
+    /// [`PLACEHOLDER_LIFETIME`] ago and `is_ready` accepts it. Consumes the
+    /// mark, so only the app's first window takes its place. A placeholder
+    /// that is not ready keeps its mark.
+    pub fn take_if(
+        &mut self,
+        app_id: &str,
+        now: Instant,
+        is_ready: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
         self.expire(now);
         let index = self
             .0
             .iter()
             .position(|(waiting_for, _, _)| waiting_for == app_id)?;
-        Some(self.0.swap_remove(index).2)
+        let (_, _, placeholder) = self.0.get(index)?;
+        is_ready(placeholder).then(|| self.0.swap_remove(index).2)
     }
 
     fn expire(&mut self, now: Instant) {
@@ -48,14 +55,18 @@ mod tests {
 
     const APP: &str = "waydroid.org.example.notes";
 
+    fn take(placeholders: &mut Placeholders<u32>, app_id: &str, now: Instant) -> Option<u32> {
+        placeholders.take_if(app_id, now, |_| true)
+    }
+
     #[test]
     fn the_first_window_with_the_same_app_id_takes_the_place() {
         let now = Instant::now();
         let mut placeholders = Placeholders::default();
         placeholders.mark(APP.into(), 1, now);
-        assert_eq!(placeholders.take("waydroid.org.example", now), None);
-        assert_eq!(placeholders.take(APP, now), Some(1));
-        assert_eq!(placeholders.take(APP, now), None, "taken once");
+        assert_eq!(take(&mut placeholders, "waydroid.org.example", now), None);
+        assert_eq!(take(&mut placeholders, APP, now), Some(1));
+        assert_eq!(take(&mut placeholders, APP, now), None, "taken once");
     }
 
     #[test]
@@ -63,8 +74,11 @@ mod tests {
         let now = Instant::now();
         let mut placeholders = Placeholders::default();
         placeholders.mark(APP.into(), 1, now);
-        assert_eq!(placeholders.take("notes", now), None);
-        assert_eq!(placeholders.take("WAYDROID.ORG.EXAMPLE.NOTES", now), None);
+        assert_eq!(take(&mut placeholders, "notes", now), None);
+        assert_eq!(
+            take(&mut placeholders, "WAYDROID.ORG.EXAMPLE.NOTES", now),
+            None
+        );
     }
 
     #[test]
@@ -73,10 +87,13 @@ mod tests {
         let mut placeholders = Placeholders::default();
         placeholders.mark(APP.into(), 1, marked);
         let almost = marked + PLACEHOLDER_LIFETIME - Duration::from_millis(1);
-        assert_eq!(placeholders.take(APP, almost), Some(1));
+        assert_eq!(take(&mut placeholders, APP, almost), Some(1));
 
         placeholders.mark(APP.into(), 2, marked);
-        assert_eq!(placeholders.take(APP, marked + PLACEHOLDER_LIFETIME), None);
+        assert_eq!(
+            take(&mut placeholders, APP, marked + PLACEHOLDER_LIFETIME),
+            None
+        );
     }
 
     #[test]
@@ -85,7 +102,16 @@ mod tests {
         let mut placeholders = Placeholders::default();
         placeholders.mark(APP.into(), 1, now);
         placeholders.mark(APP.into(), 2, now);
-        assert_eq!(placeholders.take(APP, now), Some(2));
-        assert_eq!(placeholders.take(APP, now), None);
+        assert_eq!(take(&mut placeholders, APP, now), Some(2));
+        assert_eq!(take(&mut placeholders, APP, now), None);
+    }
+
+    #[test]
+    fn a_placeholder_that_is_not_ready_keeps_its_mark() {
+        let now = Instant::now();
+        let mut placeholders = Placeholders::default();
+        placeholders.mark(APP.into(), 1, now);
+        assert_eq!(placeholders.take_if(APP, now, |_| false), None);
+        assert_eq!(take(&mut placeholders, APP, now), Some(1));
     }
 }
