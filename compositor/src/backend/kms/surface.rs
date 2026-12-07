@@ -618,13 +618,10 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     // "now": springs get sampled at display time, which is what keeps motion
     // velocity constant even when render times wobble.
     let target_presentation_time = surface.frame_clock.next_presentation_time();
-    let dt = clock.tick_to(target_presentation_time);
-    shell.advance_animations(dt);
+    shell.advance_shared_animations(clock.tick_to(target_presentation_time));
+    shell.advance_output_animations(&surface.output, target_presentation_time);
     shell.surface_animations.advance(target_presentation_time);
-    let animating = shell.is_animating();
-    if !animating {
-        shell.settle_animations();
-    }
+    let animating = shell.is_animating_on(&surface.output);
 
     let mut renderer = match gpu_manager.renderer(
         primary_render_node,
@@ -992,7 +989,10 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         }
     }
 
-    if shell.is_animating() || surface.commit_timers_waiting || surface.vrr_gate.is_pending() {
+    if shell.is_animating_on(&surface.output)
+        || surface.commit_timers_waiting
+        || surface.vrr_gate.is_pending()
+    {
         surface.redraw_state = RedrawState::Queued;
     }
 }
@@ -1089,7 +1089,7 @@ pub fn on_vblank(
     };
 
     if redraw_needed
-        || shell.is_animating()
+        || shell.is_animating_on(&surface.output)
         || surface.commit_timers_waiting
         || surface.vrr_gate.is_pending()
     {

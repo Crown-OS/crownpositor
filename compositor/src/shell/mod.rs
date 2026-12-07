@@ -3,6 +3,7 @@
 
 pub mod agent_view;
 pub mod android;
+mod animation_step;
 pub mod arrangement;
 pub mod chosen_placement;
 pub mod closing;
@@ -1822,45 +1823,6 @@ impl Shell {
         self.transactions.is_empty()
     }
 
-    /// Advances every spring by `dt`.
-    ///
-    /// Driven from the render path rather than the event loop: the loop wakes on
-    /// input too, and a 1000 Hz mouse would step springs a thousand times per
-    /// frame nobody sees.
-    pub fn advance_animations(&mut self, dt: f32) {
-        self.snap_previews.step(dt);
-        for monitor in &mut self.monitors {
-            monitor.switch_mut().step(dt);
-            monitor.spacecontrol_mut().step(dt);
-            if monitor.spacecontrol().is_visible() && monitor.spacecontrol().is_stale(monitor) {
-                monitor.with_spacecontrol(|space, monitor| space.resolve(monitor));
-            }
-            monitor.window_control_mut().step(dt);
-            monitor.step_agent_overlays(dt);
-            for workspace in monitor.workspaces_mut() {
-                for tile in workspace.tiles_mut() {
-                    tile.anim_mut().step(dt);
-                    tile.step_resize_blur(dt);
-                    tile.step_morph(dt, &self.choreography);
-                }
-                workspace
-                    .closing_mut()
-                    .retain_mut(|closing| closing.step(dt, &self.choreography));
-            }
-        }
-        let stacks: Vec<OutputId> = self
-            .monitors
-            .iter()
-            .filter(|monitor| monitor.window_control().is_visible())
-            .map(Monitor::id)
-            .collect();
-        for owner in stacks {
-            self.with_window_control(owner, |control, monitor, windows| {
-                control.relayout(monitor, windows);
-            });
-        }
-    }
-
     /// Whether the desktop is hidden and deaf to input, by either lock.
     pub fn is_locked(&self) -> bool {
         self.lock_screen.is_active() || self.session_lock.is_active()
@@ -1871,42 +1833,6 @@ impl Shell {
     pub fn output_drew_locked(&mut self, output: &Output) {
         self.session_lock.output_blanked(output);
         self.lock_screen.output_blanked(output);
-    }
-
-    /// Short-circuits on the first moving spring, because this is asked once per
-    /// frame to decide whether to schedule another.
-    pub fn is_animating(&self) -> bool {
-        self.lock_screen.is_animating(std::time::Instant::now())
-            || self.snap_previews.is_animating()
-            || self.surface_animations.is_animating()
-            || self.monitors.iter().any(|monitor| {
-                monitor.is_switching()
-                    || monitor.agent_overlays_animate()
-                    || monitor.spacecontrol().is_active()
-                    || monitor.window_control().is_active()
-                    || monitor.workspaces().iter().any(|workspace| {
-                        !workspace.closing().is_empty()
-                            || workspace.tiles().iter().any(|tile| {
-                                tile.morph().is_some()
-                                    || !tile.anim().at_rest()
-                                    || tile.resize_blur().is_animating()
-                            })
-                    })
-            })
-    }
-
-    /// Lands every spring on exact integers once motion stops.
-    pub fn settle_animations(&mut self) {
-        for monitor in &mut self.monitors {
-            monitor.switch_mut().settle();
-            monitor.spacecontrol_mut().settle();
-            monitor.window_control_mut().settle();
-            for workspace in monitor.workspaces_mut() {
-                for tile in workspace.tiles_mut() {
-                    tile.anim_mut().settle();
-                }
-            }
-        }
     }
 
     /// The windows drawn on an output right now, front to back.

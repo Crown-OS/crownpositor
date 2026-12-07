@@ -275,12 +275,13 @@ pub fn begin_frames(state: &mut State) -> Vec<Output> {
     }
     state.clear_blockers(released);
 
-    let dt = state.clock.tick_to(now);
-    state.shell.advance_animations(dt);
-    state.shell.surface_animations.advance(now);
-    if !state.shell.is_animating() {
-        state.shell.settle_animations();
+    state
+        .shell
+        .advance_shared_animations(state.clock.tick_to(now));
+    for output in &outputs {
+        state.shell.advance_output_animations(output, now);
     }
+    state.shell.surface_animations.advance(now);
     for output in &outputs {
         state.capture.mark_output_damaged(output);
     }
