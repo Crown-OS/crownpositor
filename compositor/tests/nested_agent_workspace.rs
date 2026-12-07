@@ -58,6 +58,19 @@ impl Lines {
         self.wait_longer_for(wanted, ANSWER)
     }
 
+    /// Fails if a line that starts with `unwanted` comes within `patience`.
+    fn never_hears(&mut self, unwanted: &str, patience: Duration) -> anyhow::Result<()> {
+        let started = Instant::now();
+        while started.elapsed() < patience {
+            self.heard.extend(self.receiver.try_iter());
+            if let Some(line) = self.heard.iter().find(|line| line.starts_with(unwanted)) {
+                bail!("heard {line:?}");
+            }
+            sleep(POLL);
+        }
+        Ok(())
+    }
+
     fn wait_longer_for(&mut self, wanted: &str, patience: Duration) -> anyhow::Result<String> {
         let started = Instant::now();
         while started.elapsed() < patience {
@@ -110,16 +123,27 @@ fn probe(
     Ok(command.spawn()?)
 }
 
-#[test]
-#[ignore = "needs a host Wayland display and the agent_workspace_probe example"]
-fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Result<()> {
+/// A nested compositor, killed when dropped, and what a probe needs to reach it.
+struct Nested {
+    _compositor: KilledOnDrop,
+    scratch: PathBuf,
+    runtime: PathBuf,
+    socket: String,
+    probe: PathBuf,
+}
+
+/// Starts the compositor nested in the host display, with the probe granted agent cursors.
+fn start_nested(name: &str) -> anyhow::Result<Nested> {
     let built = PathBuf::from(env!("CARGO_BIN_EXE_compositor"))
         .parent()
         .context("the compositor binary has no directory")?
         .join("examples/agent_workspace_probe");
     let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
     let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
-    let scratch = PathBuf::from(format!("/tmp/agent-workspace-{}", std::process::id()));
+    let scratch = PathBuf::from(format!(
+        "/tmp/agent-workspace-{name}-{}",
+        std::process::id()
+    ));
     let runtime = scratch.join("rt");
     let config = scratch.join("config");
     std::fs::create_dir_all(&runtime)?;
@@ -129,7 +153,7 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
     std::fs::copy(&built, &path)?;
     std::fs::write(config.join("context_access.ron"), grants(&path))?;
 
-    let _compositor = KilledOnDrop(
+    let compositor = KilledOnDrop(
         Command::new(env!("CARGO_BIN_EXE_compositor"))
             .env("CROWN_BACKEND", "winit")
             .env("CROWN_CONFIG_DIR", &config)
@@ -160,8 +184,22 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
         }
         sleep(POLL);
     };
+    Ok(Nested {
+        _compositor: compositor,
+        scratch,
+        runtime,
+        socket,
+        probe: path,
+    })
+}
 
-    let mut agent = probe(&path, "agent", &runtime, &socket, None)?;
+#[test]
+#[ignore = "needs a host Wayland display and the agent_workspace_probe example"]
+fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Result<()> {
+    let nested = start_nested("lifecycle")?;
+    let (path, runtime, socket) = (&nested.probe, &nested.runtime, &nested.socket);
+
+    let mut agent = probe(path, "agent", runtime, socket, None)?;
     let mut commands = agent.stdin.take().context("no agent stdin")?;
     let mut said = Lines::of(&mut agent)?;
     let _agent = KilledOnDrop(agent);
@@ -170,7 +208,7 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
     said.wait_longer_for("ready agent-1", STARTUP)?;
     said.wait_for("control agent-1 working")?;
 
-    let mut window = probe(&path, "window", &runtime, &socket, Some("agent-1"))?;
+    let mut window = probe(path, "window", runtime, socket, Some("agent-1"))?;
     let mut shown = Lines::of(&mut window)?;
     let _window = KilledOnDrop(window);
     shown.wait_longer_for("enter AGENT-1", STARTUP)?;
@@ -201,6 +239,93 @@ fn an_agent_workspace_is_watched_taken_over_resumed_and_stopped() -> anyhow::Res
     said.wait_for("stopped")?;
     said.wait_for("removed agent-1")?;
 
-    let _ = std::fs::remove_dir_all(&scratch);
+    let _ = std::fs::remove_dir_all(&nested.scratch);
+    Ok(())
+}
+
+/// One probe window, killed when dropped, and the lines it prints.
+fn window(nested: &Nested, workspace: Option<&str>) -> anyhow::Result<(KilledOnDrop, Lines)> {
+    let mut child = probe(
+        &nested.probe,
+        "window",
+        &nested.runtime,
+        &nested.socket,
+        workspace,
+    )?;
+    let lines = Lines::of(&mut child)?;
+    Ok((KilledOnDrop(child), lines))
+}
+
+/// The next `watched` line the agent printed, which has to be `expected`.
+fn expect_watched(said: &mut Lines, expected: &str) -> anyhow::Result<()> {
+    let line = said.wait_for("watched ")?;
+    if line != expected {
+        bail!("expected {expected:?}, heard {line:?}");
+    }
+    Ok(())
+}
+
+/// Watching one agent after another tells each which it is, ends first and without repeats;
+/// resume takes back the agent's windows and leaves the user's own; a window for a stopped
+/// agent workspace maps nowhere.
+#[test]
+#[ignore = "needs a host Wayland display and the agent_workspace_probe example"]
+fn watch_resume_and_stop_touch_only_the_agents_own() -> anyhow::Result<()> {
+    let nested = start_nested("ownership")?;
+    let mut agent = probe(
+        &nested.probe,
+        "agent",
+        &nested.runtime,
+        &nested.socket,
+        None,
+    )?;
+    let mut commands = agent.stdin.take().context("no agent stdin")?;
+    let mut said = Lines::of(&mut agent)?;
+    let _agent = KilledOnDrop(agent);
+
+    send(&mut commands, "create First task")?;
+    said.wait_longer_for("ready agent-1", STARTUP)?;
+    send(&mut commands, "create Second task")?;
+    said.wait_for("ready agent-2")?;
+    let (_own, mut own) = window(&nested, Some("agent-1"))?;
+    own.wait_longer_for("enter AGENT-1", STARTUP)?;
+
+    send(&mut commands, "watch agent-1")?;
+    expect_watched(&mut said, "watched 1 agent-1")?;
+    send(&mut commands, "watch agent-2")?;
+    expect_watched(&mut said, "watched 0 agent-1")?;
+    expect_watched(&mut said, "watched 1 agent-2")?;
+    // Watching what is already watched changes nothing, so the next lines are the switch back.
+    send(&mut commands, "watch agent-2")?;
+    send(&mut commands, "watch agent-1")?;
+    expect_watched(&mut said, "watched 0 agent-2")?;
+    expect_watched(&mut said, "watched 1 agent-1")?;
+
+    send(&mut commands, "takeover agent-1")?;
+    expect_watched(&mut said, "watched 0 agent-1")?;
+    said.wait_for("paused")?;
+    own.wait_for("enter ")?;
+
+    // The paused workspace is on screen now, so a window of the user's own maps there, and
+    // one launched for the paused agent workspace does too.
+    let (_personal, mut personal) = window(&nested, None)?;
+    personal.wait_longer_for("enter ", STARTUP)?;
+    let (_late, mut late) = window(&nested, Some("agent-1"))?;
+    late.wait_longer_for("enter ", STARTUP)?;
+
+    send(&mut commands, "resume agent-1")?;
+    said.wait_for("resumed")?;
+    own.wait_for("enter AGENT-1")?;
+    late.wait_for("enter AGENT-1")?;
+    personal.never_hears("enter AGENT-1", Duration::from_secs(2))?;
+
+    send(&mut commands, "stop agent-1")?;
+    said.wait_for("stopped")?;
+    said.wait_for("removed agent-1")?;
+    let (_stray, mut stray) = window(&nested, Some("agent-1"))?;
+    stray.wait_longer_for("mapped", STARTUP)?;
+    stray.never_hears("enter ", Duration::from_secs(3))?;
+
+    let _ = std::fs::remove_dir_all(&nested.scratch);
     Ok(())
 }

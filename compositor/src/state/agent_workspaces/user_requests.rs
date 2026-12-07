@@ -7,7 +7,7 @@ use smithay::output::Output;
 
 use super::{AUDIT, OUTPUT_PREFIX, Place, parse_identifier};
 use crate::{
-    shell::{Location, agent_view::AgentView},
+    shell::{Location, agent_view::AgentView, workspace::Workspace},
     state::State,
     utils::id::{OutputId, WindowId},
 };
@@ -25,78 +25,89 @@ impl State {
         }
     }
 
-    /// Shows the agent workspace on the focused monitor. A paused one is a workspace of the
-    /// user's, so that one is switched to instead.
+    /// Shows the agent workspace on the focused monitor, in place of what any other monitor
+    /// or agent showed there. A paused one is a workspace of the user's, so that one is
+    /// switched to instead.
     pub fn watch_agent_workspace(&mut self, number: u32) {
-        let Some(entry) = self.agent_workspaces.by_number(number) else {
+        let Some(index) = self.agent_workspaces.position_by_number(number) else {
             return;
         };
-        let (color, finished, owner) = (entry.color, entry.finished, entry.owner.clone());
+        let entry = &self.agent_workspaces.entries[index];
+        let (color, finished) = (entry.color, entry.finished);
         let Some(viewer) = self.shell.focused_monitor().map(|monitor| monitor.id()) else {
             return;
         };
         match entry.place.clone() {
-            Place::Paused { output, workspace } => {
+            Place::Paused { .. } => {
+                let Some(location) = self.paused_location(index) else {
+                    tracing::warn!(target: AUDIT, workspace = number, "a paused agent workspace cannot be found to watch");
+                    return;
+                };
                 if let Some(index) = self
                     .shell
-                    .monitor_by_id(output)
-                    .and_then(|monitor| monitor.index_of(workspace))
+                    .monitor_by_id(location.output)
+                    .and_then(|monitor| monitor.index_of(location.workspace))
                 {
-                    self.shell.close_linked_overviews(output);
-                    self.shell.activate_index(output, index);
+                    // An agent workspace shown there would hide it.
+                    self.leave_agent_view(location.output);
+                    self.shell.close_linked_overviews(location.output);
+                    self.shell.activate_index(location.output, index);
                 }
             }
             Place::Agent(output) => {
                 let Some(agent) = self.shell.monitor(&output).map(|monitor| monitor.id()) else {
                     return;
                 };
-                self.leave_agent_view_of(&output);
+                for monitor in self.shell.monitors_mut() {
+                    if monitor.id() != viewer && monitor.watched_agent_output() == Some(agent) {
+                        monitor.set_agent_view(None);
+                    }
+                }
                 self.shell.close_linked_overviews(viewer);
-                if let Some(monitor) = self.shell.monitor_by_id_mut(viewer) {
+                if let Some(monitor) = self.shell.monitor_by_id_mut(viewer)
+                    && monitor.watched_agent_output() != Some(agent)
+                {
                     monitor.set_agent_view(Some(AgentView::watching(agent, color, finished)));
                 }
-                if let Some(owner) = owner {
-                    owner.watched(true);
-                }
+                self.sync_agent_watch();
                 tracing::info!(target: AUDIT, workspace = number, "the user watches an agent workspace");
             }
         }
         self.update_keyboard_focus();
+        self.update_pointer_focus();
         self.queue_redraw();
     }
 
     /// Takes the monitor back from the agent workspace it shows, with no animation.
     pub fn leave_agent_view(&mut self, viewer: OutputId) {
-        let Some(agent) = self.shell.monitor_by_id_mut(viewer).and_then(|monitor| {
-            let agent = monitor.watched_agent_output();
-            monitor.set_agent_view(None);
-            agent
-        }) else {
+        let Some(monitor) = self
+            .shell
+            .monitor_by_id_mut(viewer)
+            .filter(|monitor| monitor.watched_agent_output().is_some())
+        else {
             return;
         };
-        let owner = self
-            .shell
-            .monitor_by_id(agent)
-            .and_then(|monitor| self.agent_workspaces.by_output(monitor.output()))
-            .and_then(|entry| entry.owner.clone());
-        if let Some(owner) = owner {
-            owner.watched(false);
-        }
+        monitor.set_agent_view(None);
+        self.sync_agent_watch();
         self.update_keyboard_focus();
         self.queue_redraw();
     }
 
     pub(super) fn leave_agent_view_of(&mut self, output: &Output) {
-        let viewers: Vec<OutputId> = self
-            .shell
-            .shown_monitors()
-            .filter(|monitor| {
-                monitor.watched_agent_output() == self.shell.monitor(output).map(|agent| agent.id())
-            })
-            .map(|monitor| monitor.id())
-            .collect();
-        for viewer in viewers {
-            self.leave_agent_view(viewer);
+        let Some(agent) = self.shell.monitor(output).map(|monitor| monitor.id()) else {
+            return;
+        };
+        let mut left = false;
+        for monitor in self.shell.monitors_mut() {
+            if monitor.watched_agent_output() == Some(agent) {
+                monitor.set_agent_view(None);
+                left = true;
+            }
+        }
+        if left {
+            self.sync_agent_watch();
+            self.update_keyboard_focus();
+            self.queue_redraw();
         }
     }
 
@@ -121,7 +132,6 @@ impl State {
             return;
         };
 
-        self.revoke_agent_seats_on(agent, RevokeReason::Paused);
         let Some(workspace_index) = self.shell.create_workspace(viewer) else {
             return;
         };
@@ -133,27 +143,36 @@ impl State {
         else {
             return;
         };
-        self.move_agent_windows(
-            agent,
-            Location {
-                output: viewer,
-                workspace,
-            },
-        );
-        self.shell.close_linked_overviews(viewer);
-        self.shell.jump_to_index(viewer, workspace_index);
-        if let Some(monitor) = self.shell.monitor_by_id_mut(viewer) {
-            match monitor.agent_view_mut() {
-                Some(view) if view.agent_output() == Some(agent) => view.take_over(),
-                _ => {}
-            }
-        }
-
-        let entry = &mut self.agent_workspaces.entries[index];
-        entry.place = Place::Paused {
+        self.revoke_agent_seats_on(agent, RevokeReason::Paused);
+        let windows = self.agent_output_windows(agent);
+        let to = Location {
             output: viewer,
             workspace,
         };
+        for &window in &windows {
+            if !self.shell.move_tile(window, to) {
+                tracing::warn!(target: AUDIT, workspace = number, %window, "a window of the agent did not move to the user");
+            }
+        }
+        self.shell.close_linked_overviews(viewer);
+        self.shell.jump_to_index(viewer, workspace_index);
+        if let Some(monitor) = self.shell.monitor_by_id_mut(viewer) {
+            match monitor.watched_agent_output() {
+                Some(watched) if watched == agent => {
+                    if let Some(view) = monitor.agent_view_mut() {
+                        view.take_over();
+                    }
+                }
+                // Another agent's view would hide the workspace the user just got.
+                Some(_) => monitor.set_agent_view(None),
+                None => {}
+            }
+        }
+        // Each agent hears that nobody watches it any more before this one hears it is paused.
+        self.sync_agent_watch();
+
+        self.pause_with_windows(index, workspace, windows);
+        let entry = &self.agent_workspaces.entries[index];
         if let Some(owner) = &entry.owner {
             owner.paused();
         }
@@ -174,24 +193,43 @@ impl State {
         self.queue_redraw();
     }
 
-    /// Hands a paused workspace back to its agent. When the user looks at it, they keep
-    /// looking, now at the agent workspace.
+    /// Hands a paused workspace back to its agent: the agent's own windows, wherever the user
+    /// put them, and nothing of the user's. When the user looks at it, they keep looking, now
+    /// at the agent workspace.
     pub fn resume_agent_workspace(&mut self, number: u32) {
         let Some(index) = self.agent_workspaces.position_by_number(number) else {
             return;
         };
         let entry = &self.agent_workspaces.entries[index];
-        let Place::Paused { output, workspace } = entry.place else {
+        let Place::Paused { workspace } = entry.place else {
             return;
         };
         if entry.owner.is_none() {
             return;
         }
+        let windows: Vec<WindowId> = entry
+            .windows
+            .iter()
+            .copied()
+            .filter(|id| self.shell.location(*id).is_some())
+            .collect();
+        let paused_at = self.user_workspace_location(workspace);
+        let viewer = self.paused_location(index).and_then(|location| {
+            self.shell
+                .monitor_by_id(location.output)
+                .filter(|monitor| {
+                    !monitor.is_hidden()
+                        && monitor.active().id() == location.workspace
+                        && monitor.watched_agent_output().is_none()
+                })
+                .map(|monitor| monitor.id())
+        });
         let Some(agent_output) = self.create_agent_output(&format!("{OUTPUT_PREFIX}{number}"))
         else {
+            tracing::warn!(target: AUDIT, workspace = number, "resume declined: no agent output");
             return;
         };
-        let Some(agent) = self.shell.monitor(&agent_output).map(|monitor| {
+        let Some((agent, to)) = self.shell.monitor(&agent_output).map(|monitor| {
             (
                 monitor.id(),
                 Location {
@@ -200,42 +238,57 @@ impl State {
                 },
             )
         }) else {
+            // The output's pacing timer finds no record for it and takes it down.
+            tracing::warn!(target: AUDIT, workspace = number, "resume declined: the agent output is not in the shell");
             return;
         };
-        let watched = self
-            .shell
-            .monitor_by_id(output)
-            .is_some_and(|monitor| monitor.active().id() == workspace);
-        let windows: Vec<WindowId> = self
-            .shell
-            .monitor_by_id(output)
-            .and_then(|monitor| monitor.workspace(workspace))
-            .map(|workspace| workspace.tiles().iter().map(|tile| tile.id()).collect())
-            .unwrap_or_default();
         for window in windows {
-            self.shell.move_tile(window, agent.1);
+            if !self.shell.move_tile(window, to) {
+                tracing::warn!(target: AUDIT, workspace = number, %window, "a window of the agent stays with the user");
+            }
         }
-        self.shell.remove_workspace(output, workspace);
+        if let Some(at) = paused_at
+            && self.workspace_slot_is_empty(at)
+        {
+            self.shell.remove_workspace(at.output, at.workspace);
+        }
 
         let entry = &mut self.agent_workspaces.entries[index];
         entry.place = Place::Agent(agent_output);
+        entry.windows.clear();
         entry.finished = false;
         let (color, owner) = (entry.color, entry.owner.clone());
         if let Some(owner) = &owner {
             owner.resumed();
         }
-        if watched && let Some(monitor) = self.shell.monitor_by_id_mut(output) {
-            monitor.set_agent_view(Some(AgentView::watching(agent.0, color, false)));
-            if let Some(owner) = &owner {
-                owner.watched(true);
-            }
+        if let Some(monitor) = viewer.and_then(|viewer| self.shell.monitor_by_id_mut(viewer)) {
+            monitor.set_agent_view(Some(AgentView::watching(agent, color, false)));
         }
         tracing::info!(target: AUDIT, workspace = number, "the user resumed an agent");
         let summary = self.agent_workspaces.entries[index].summary();
         self.wayland.agent_workspace_state.announce(&summary);
         self.agent_workspaces_changed();
         self.update_keyboard_focus();
+        self.update_pointer_focus();
         self.queue_redraw();
+    }
+
+    /// Whether removing the workspace at `at` takes nothing from the user: it is empty, and so
+    /// is the workspace at its index on each monitor linked to it, which would go with it.
+    fn workspace_slot_is_empty(&self, at: Location) -> bool {
+        let Some(index) = self
+            .shell
+            .monitor_by_id(at.output)
+            .and_then(|monitor| monitor.index_of(at.workspace))
+        else {
+            return false;
+        };
+        self.shell.linked(at.output).into_iter().all(|output| {
+            self.shell
+                .monitor_by_id(output)
+                .and_then(|monitor| monitor.workspaces().get(index))
+                .is_none_or(Workspace::is_empty)
+        })
     }
 
     /// Ends the agent's task. Its windows stay with the user.
@@ -250,28 +303,20 @@ impl State {
         let Some(index) = self.agent_workspaces.position_by_number(number) else {
             return;
         };
+        // With no monitor to take the windows over to, the agent output still stands.
+        let still_out = self.agent_workspaces.entries[index].output().cloned();
         if let Some(owner) = self.agent_workspaces.entries[index].owner.take() {
             owner.stopped();
         }
         tracing::info!(target: AUDIT, workspace = number, "the user stopped an agent");
         self.forget_agent_workspace(index);
-    }
-
-    /// Moves every window of an agent output to `to`, in stacking order.
-    fn move_agent_windows(&mut self, agent: OutputId, to: Location) {
-        let windows: Vec<WindowId> = self
-            .shell
-            .monitor_by_id(agent)
-            .map(|monitor| {
-                monitor
-                    .workspaces()
-                    .iter()
-                    .flat_map(|workspace| workspace.tiles().iter().map(|tile| tile.id()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for window in windows {
-            self.shell.move_tile(window, to);
+        if let Some(output) = still_out {
+            if let Some(agent) = self.shell.monitor(&output).map(|monitor| monitor.id()) {
+                self.revoke_agent_seats_on(agent, RevokeReason::User);
+            }
+            self.leave_agent_view_of(&output);
+            // The shell keeps its windows, in the stash when no monitor is left.
+            self.remove_compositor_output(&output);
         }
     }
 }

@@ -8,7 +8,7 @@
 //! cursor <identifier>      ->  created <seat> | revoked <reason>
 //! click                    ->  (the cursor clicks the middle of its workspace)
 //! watch|takeover|resume|stop <identifier>
-//!                          ->  watched <0|1>, paused, resumed, stopped,
+//!                          ->  watched <0|1> <identifier>, paused, resumed, stopped,
 //!                              control <identifier> <state>, removed <identifier>
 //! ```
 //!
@@ -37,7 +37,9 @@ use crownos_protocols::{
 };
 use rustix::fs::MemfdFlags;
 use wayland_client::{
-    Connection, Dispatch, Proxy as _, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, Proxy as _, QueueHandle, WEnum,
+    backend::ObjectId,
+    delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -72,6 +74,8 @@ struct Probe {
     outputs: HashMap<u32, String>,
     seats: HashMap<u32, String>,
     configured: Option<u32>,
+    /// The identifier each agent workspace object was made ready with.
+    workspaces: HashMap<ObjectId, String>,
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for Probe {
@@ -208,8 +212,8 @@ impl Dispatch<XdgSurface, ()> for Probe {
 
 impl Dispatch<CrownosAgentWorkspaceV1, ()> for Probe {
     fn event(
-        _: &mut Self,
-        _: &CrownosAgentWorkspaceV1,
+        state: &mut Self,
+        object: &CrownosAgentWorkspaceV1,
         event: workspace::Event,
         _: &(),
         _: &Connection,
@@ -218,8 +222,15 @@ impl Dispatch<CrownosAgentWorkspaceV1, ()> for Probe {
         match event {
             workspace::Event::Ready { identifier, color } => {
                 print_line(&format!("ready {identifier} {color:06x}"));
+                state.workspaces.insert(object.id(), identifier);
             }
-            workspace::Event::Watched { watched } => print_line(&format!("watched {watched}")),
+            workspace::Event::Watched { watched } => {
+                let identifier = state
+                    .workspaces
+                    .get(&object.id())
+                    .map_or("", String::as_str);
+                print_line(&format!("watched {watched} {identifier}"));
+            }
             workspace::Event::Paused => print_line("paused"),
             workspace::Event::Resumed => print_line("resumed"),
             workspace::Event::Stopped => print_line("stopped"),

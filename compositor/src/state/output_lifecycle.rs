@@ -23,6 +23,7 @@ impl State {
         self.lock_outputs_changed();
         self.check_clamshell();
         self.shell.hand_keyboard_back();
+        self.reconcile_agent_workspaces();
         self.queue_redraw();
         tracing::debug!(output = output.name(), "output added");
     }
@@ -40,6 +41,7 @@ impl State {
         self.shell
             .lock_screen
             .output_removed(output, output_id(output));
+        self.agent_output_leaving(output);
         self.shell
             .remove_output(&self.common.display_handle, output);
         self.sync_offline_heads();
@@ -49,6 +51,9 @@ impl State {
         self.confirm_session_lock();
         self.check_clamshell();
         self.shell.hand_keyboard_back();
+        // A paused workspace may have moved with the monitor, and a monitor that watched an
+        // agent took its view with it.
+        self.reconcile_agent_workspaces();
         self.queue_redraw();
         tracing::debug!(output = output.name(), "output removed");
     }

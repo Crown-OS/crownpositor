@@ -329,6 +329,7 @@ impl State {
             );
             tracing::info!(target: AUDIT, clients = losing_cursors.len(), "agent cursors withdrawn");
         }
+        self.revoke_lost_agent_workspaces();
     }
 
     pub fn arm_context_expiry(&mut self) {

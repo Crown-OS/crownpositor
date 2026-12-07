@@ -57,7 +57,7 @@ use smithay::{
     output::{Mode, Output},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, State as XdgState},
-        wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
+        wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{IsAlive, Logical, Point, Rectangle, Size},
     wayland::shell::{
@@ -464,17 +464,20 @@ impl Shell {
         &self.agent_tiles
     }
 
-    pub fn set_agent_tiles(&mut self, tiles: Vec<agent_view::AgentTile>) {
-        if self.agent_tiles != tiles {
-            self.agent_tiles = tiles;
-            let count = self.agent_tiles.len();
-            for monitor in &mut self.monitors {
-                monitor.set_agent_tile_count(count);
-                if monitor.spacecontrol().is_visible() {
-                    monitor.with_spacecontrol(|space, monitor| space.resolve(monitor));
-                }
+    /// Returns whether the tiles changed.
+    pub fn set_agent_tiles(&mut self, tiles: Vec<agent_view::AgentTile>) -> bool {
+        if self.agent_tiles == tiles {
+            return false;
+        }
+        self.agent_tiles = tiles;
+        let count = self.agent_tiles.len();
+        for monitor in &mut self.monitors {
+            monitor.set_agent_tile_count(count);
+            if monitor.spacecontrol().is_visible() {
+                monitor.with_spacecontrol(|space, monitor| space.resolve(monitor));
             }
         }
+        true
     }
 
     /// The monitor that shows the agent workspace on `output` right now.
@@ -995,8 +998,12 @@ impl Shell {
     }
 
     /// Take-then-insert, so a failed destination cannot leave a half-updated
-    /// index behind.
+    /// index behind. The destination is checked first: once taken out, a
+    /// window with nowhere to go would be lost.
     pub fn move_tile(&mut self, id: WindowId, to: Location) -> bool {
+        if self.workspace(to).is_none() {
+            return false;
+        }
         let origin = self
             .location(id)
             .filter(|from| from.output != to.output)
@@ -1853,6 +1860,16 @@ impl Shell {
             .flat_map(Monitor::workspaces)
             .chain(self.stashed.iter())
             .flat_map(Workspace::tiles)
+    }
+
+    /// Whether the client of `surface` has a mapped window other than `surface`.
+    pub fn client_has_other_window(&self, surface: &WlSurface) -> bool {
+        let Some(client) = surface.client() else {
+            return false;
+        };
+        self.tiles().any(|tile| {
+            tile.surface() != surface && tile.surface().client().as_ref() == Some(&client)
+        })
     }
 
     /// Drops tiles whose window is gone. This is the logic the old
