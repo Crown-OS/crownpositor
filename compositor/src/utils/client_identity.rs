@@ -56,8 +56,8 @@ pub fn unsandboxed_android_peer(executable: Option<&Path>) -> Option<AndroidPeer
 }
 
 /// A client from a security context is the hwcomposer when the context is
-/// Waydroid's and `creator` — the live, unsandboxed client that created it —
-/// is the daemon.
+/// Waydroid's and `creator` — the unsandboxed client that created it, as it
+/// was when it created it — is the daemon.
 pub fn sandboxed_android_peer(
     sandbox_engine: Option<&str>,
     creator: Option<AndroidPeer>,
