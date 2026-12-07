@@ -213,6 +213,12 @@ impl State {
             self.input.app_keybinds.cancel_modifier_chord();
         }
 
+        // Before any other return, so that no release can leave the mark set
+        // and swallow the release of a later press.
+        if self.is_release_of_side_button_back(event.button_code(), state) {
+            return;
+        }
+
         // A press while a menu is open belongs to the menu: inside it, to
         // whichever row it landed on; outside, to dismissing it. Either way no
         // client sees the click, which is what makes clicking away from a menu
@@ -251,7 +257,9 @@ impl State {
             }
         }
 
-        if self.side_button_as_back(event.button_code(), state, pointer.is_grabbed()) {
+        if state == ButtonState::Pressed
+            && self.side_button_as_back(event.button_code(), pointer.is_grabbed())
+        {
             return;
         }
 
@@ -309,24 +317,32 @@ impl State {
         self.update_keyboard_focus();
     }
 
-    /// The side button over an Android task window is Back for it, and
-    /// neither half of the click reaches the window. Returns whether it was.
-    fn side_button_as_back(&mut self, button: u32, state: ButtonState, grabbed: bool) -> bool {
+    /// A press of the side button over an Android task window is Back for
+    /// it, and neither half of the click reaches the window. Returns whether
+    /// it was.
+    fn side_button_as_back(&mut self, button: u32, grabbed: bool) -> bool {
         if button != SIDE_BUTTON {
             return false;
         }
-        match state {
-            ButtonState::Pressed if !grabbed => {
-                let Some(id) = self.android_window_under_pointer() else {
-                    return false;
-                };
-                self.send_android_back(id);
-                self.input.side_button_back = true;
-                true
-            }
-            ButtonState::Pressed => false,
-            ButtonState::Released => std::mem::take(&mut self.input.side_button_back),
-        }
+        let window = if grabbed {
+            None
+        } else {
+            self.android_window_under_pointer()
+        };
+        self.input.side_button_back = window.is_some();
+        let Some(id) = window else {
+            return false;
+        };
+        self.send_android_back(id);
+        true
+    }
+
+    /// Whether this is the release of a side-button press that went as Back.
+    /// Clears the mark.
+    fn is_release_of_side_button_back(&mut self, button: u32, state: ButtonState) -> bool {
+        button == SIDE_BUTTON
+            && state == ButtonState::Released
+            && std::mem::take(&mut self.input.side_button_back)
     }
 
     /// The Android task window the pointer is over, frame included.
