@@ -128,11 +128,15 @@ impl State {
 
         // And an open overview owns it the same way: the thumbnails highlight
         // under the cursor and the windows they stand for hear nothing.
-        if self.overview_motion(location)
+        let mode_took_it = self.overview_motion(location)
             || self.window_control_motion(location)
-            || self.mode_owns_input()
-            || (!pointer.is_grabbed() && self.agent_view_motion(location))
-        {
+            || self.mode_owns_input();
+        if mode_took_it || (!pointer.is_grabbed() && self.agent_view_motion(location)) {
+            // A watched agent workspace takes the pointer from the client under
+            // it now, so nothing later in this dispatch reaches that client.
+            if !mode_took_it {
+                self.update_pointer_focus();
+            }
             self.queue_redraw_at(previous);
             self.queue_redraw_at(location);
             return;

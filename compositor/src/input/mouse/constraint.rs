@@ -70,6 +70,7 @@ impl State {
         if self.mode_owns_input()
             || self.input.capture.is_active()
             || self.shell.menus.open().is_some()
+            || self.pointer_over_agent_view(self.input.pointer_location)
         {
             return None;
         }
@@ -153,7 +154,8 @@ impl State {
         }
     }
 
-    /// Lets go of a constraint whose window lost the keyboard.
+    /// Lets go of a constraint whose window lost the keyboard, or that a watched agent
+    /// workspace covers.
     pub fn release_unfocused_pointer_constraint(&mut self) {
         let Some(surface) = self.input.pointer_lock.active.clone() else {
             return;
@@ -162,7 +164,7 @@ impl State {
             .shell
             .window_for_surface(&root_surface(&surface))
             .is_some_and(|window| self.shell.activated.as_ref() == Some(window));
-        if still_focused {
+        if still_focused && !self.pointer_over_agent_view(self.input.pointer_location) {
             return;
         }
         let Some(pointer) = self.wayland.seat.get_pointer() else {
@@ -192,7 +194,7 @@ impl State {
         let Some((surface, hint)) = self.input.pointer_lock.pending_warp.take() else {
             return;
         };
-        if self.mode_owns_input() {
+        if self.mode_owns_input() || self.pointer_over_agent_view(self.input.pointer_location) {
             return;
         }
         let Some((target, origin)) = self.shell.pointer_focus_under(self.input.pointer_location)

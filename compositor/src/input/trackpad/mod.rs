@@ -210,12 +210,14 @@ impl State {
             return;
         };
 
+        let cancelled =
+            event.cancelled() || self.pointer_over_agent_view(self.input.pointer_location);
         pointer.gesture_pinch_end(
             self,
             &PinchEnd {
                 serial: SERIAL_COUNTER.next_serial(),
                 time: event.time(),
-                cancelled: event.cancelled(),
+                cancelled,
             },
         );
     }
@@ -249,12 +251,14 @@ impl State {
             return;
         };
 
+        let cancelled =
+            event.cancelled() || self.pointer_over_agent_view(self.input.pointer_location);
         pointer.gesture_hold_end(
             self,
             &HoldEnd {
                 serial: SERIAL_COUNTER.next_serial(),
                 time: event.time(),
-                cancelled: event.cancelled(),
+                cancelled,
             },
         );
     }
