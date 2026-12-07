@@ -20,6 +20,7 @@ pub mod head;
 pub mod head_names;
 pub mod lighting;
 pub mod present_watch;
+pub mod primary_gpu;
 pub mod props;
 pub mod reconfigure;
 pub mod renderer;
@@ -43,7 +44,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{ImportDma, multigpu::gbm::GbmGlesBackend},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
-        udev::{self, UdevBackend, UdevEvent},
+        udev::{UdevBackend, UdevEvent},
     },
     output::Output,
     reexports::{drm::Device as _, input::Libinput, rustix::fs::OFlags},
@@ -188,15 +189,9 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         GraphicsApi::EglGles3 => None,
     };
 
-    // The boot GPU. `primary_gpu` prefers the boot_vga device; a headless
-    // seat with zero GPUs is not something this backend can drive.
-    let primary_path = udev::primary_gpu(&seat_name)
+    // A seat with no GPU is not something this backend can drive.
+    let primary_path = primary_gpu::primary_gpu(&seat_name)
         .map_err(KmsError::Udev)?
-        .or_else(|| {
-            udev::all_gpus(&seat_name)
-                .ok()
-                .and_then(|mut gpus| (!gpus.is_empty()).then(|| gpus.remove(0)))
-        })
         .ok_or_else(|| KmsError::NoGpu {
             seat: seat_name.clone(),
         })?;
@@ -231,6 +226,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
             Err(err) => tracing::warn!(%err, device_id, "udev listed a non-DRM device"),
         }
     }
+    replace_primary_that_failed_to_open(state)?;
     if let Some(kms) = state.backend.kms() {
         kms.cold_plug = false;
         kms.rename_heads_that_are_off();
@@ -370,6 +366,37 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         })
         .map_err(|err| anyhow::anyhow!("failed to insert the udev source: {err}"))?;
 
+    Ok(())
+}
+
+/// Composites on another GPU that opened when the chosen one did not, so
+/// that a GPU without a working renderer does not stop the session.
+fn replace_primary_that_failed_to_open(state: &mut State) -> Result<(), KmsError> {
+    let Some(kms) = state.backend.kms() else {
+        return Ok(());
+    };
+    if kms.devices.contains_key(&kms.primary_node) {
+        return Ok(());
+    }
+    let Some(node) = kms.devices.keys().min_by_key(|node| node.dev_id()).copied() else {
+        return Err(KmsError::NoGpu {
+            seat: kms.session.seat(),
+        });
+    };
+    tracing::warn!(failed = %kms.primary_node, %node, "the chosen GPU did not open; compositing on another one");
+    kms.primary_node = node;
+    kms.primary_render_node = render_node_for(node);
+    renderer::attach_renderer(state, node)?;
+    if let Some(kms) = state.backend.kms() {
+        let driver = kms
+            .devices
+            .get(&node)
+            .and_then(|device| device.drm.get_driver().ok())
+            .map(|driver| driver.name().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let render_node = kms.primary_render_node;
+        compile_effect_shaders(kms, render_node, &driver);
+    }
     Ok(())
 }
 
