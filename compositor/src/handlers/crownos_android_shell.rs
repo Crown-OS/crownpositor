@@ -15,13 +15,13 @@ use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
     wayland::shell::xdg::ToplevelSurface,
 };
-use wayland_server::{delegate_dispatch, delegate_global_dispatch};
+use wayland_server::{Resource, delegate_dispatch, delegate_global_dispatch};
 
 use crate::{
     handlers::seat::KeyboardFocusTarget,
     shell::{Shell, android::AndroidWindow, tile::Tile},
     state::State,
-    utils::id::WindowId,
+    utils::{client_identity, id::WindowId},
 };
 
 impl AndroidShellHandler for State {
@@ -88,19 +88,27 @@ impl State {
             .map(AndroidWindow::from)
     }
 
-    /// The placeholder an Android task window takes the place of as it maps:
-    /// the daemon's mapped splash for the same app_id, marked in the last
-    /// two minutes. Consumes the mark. A splash that has not mapped yet keeps
-    /// its mark, for a later window of the app.
+    /// The placeholder a window of the Android hwcomposer takes the place of
+    /// as it maps: the daemon's mapped splash for the same app_id, marked in
+    /// the last two minutes. Consumes the mark. A splash that has not mapped
+    /// yet keeps its mark, for a later window of the app. The window needs no
+    /// Android extension: outside task-window mode the hwcomposer sends none.
     pub(super) fn placeholder_for(
         &mut self,
         toplevel: &ToplevelSurface,
         app_id: Option<&str>,
     ) -> Option<WindowId> {
         let app_id = app_id?;
-        let android_shell = &mut self.wayland.android_shell_state;
-        android_shell.details(toplevel.xdg_toplevel())?;
+        let from_hwcomposer = toplevel
+            .wl_surface()
+            .client()
+            .and_then(|client| client_identity::android_peer(&client))
+            == Some(AndroidPeer::Hwcomposer);
+        if !from_hwcomposer {
+            return None;
+        }
         let shell = &self.shell;
+        let android_shell = &mut self.wayland.android_shell_state;
         let placeholder = android_shell.take_placeholder(app_id, Instant::now(), |splash| {
             mapped_window(shell, splash).is_some()
         })?;
