@@ -169,6 +169,10 @@ pub struct Surface {
     pub deep_color: bool,
     /// Whether it scans out BT.2100 PQ.
     pub hdr: bool,
+    /// Whether the frame queued to KMS is a locked one, until its vblank.
+    pub locked_frame_in_flight: Option<bool>,
+    /// Whether the frame on the screen is a locked one.
+    pub shows_locked_frame: bool,
     /// Whether the panel is powered.
     ///
     /// A blanked output keeps its `Output`, its workspaces and its windows —
@@ -186,6 +190,8 @@ impl Surface {
             self.redraw_state = RedrawState::Queued;
         }
         self.present_watch.forget();
+        self.locked_frame_in_flight = None;
+        self.shows_locked_frame = false;
     }
 
     /// The CRTC was reset or handed away, so nothing an async flip left on
@@ -400,6 +406,8 @@ pub fn enable_head(
             vrr_gate: VrrGate::default(),
             deep_color,
             hdr,
+            locked_frame_in_flight: None,
+            shows_locked_frame: false,
             powered: true,
         },
     );
@@ -729,7 +737,9 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     {
         Ok(result) => {
             present::track_primary_scanout(shell, &surface.output, &input.cursor, &result.states);
-            if shell.is_locked() {
+            // A locked frame counts once it is on the screen, not when it is
+            // drawn: KMS can still refuse it and keep the desktop up.
+            if result.is_empty && surface.shows_locked_frame && shell.is_locked() {
                 shell.output_drew_locked(&surface.output);
             }
             if let Some(feedback) = &surface.feedback {
@@ -817,6 +827,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
 
     if submitted {
+        surface.locked_frame_in_flight = Some(shell.is_locked());
         // The real vblank takes over: it anchors the frame clock and decides
         // whether another frame follows.
         if let Some(token) = estimated_vblank {
@@ -1036,6 +1047,12 @@ pub fn on_vblank(
     surface
         .present_watch
         .presented(surface.frame_clock.now(), &surface.output);
+    if let Some(locked) = surface.locked_frame_in_flight.take() {
+        surface.shows_locked_frame = locked;
+        if locked {
+            shell.output_drew_locked(&surface.output);
+        }
+    }
 
     // The moment of presentation, straight from the driver when it can say.
     let (presentation_time, sequence) = match &metadata {
