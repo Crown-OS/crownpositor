@@ -81,8 +81,27 @@ impl State {
             self.note_user_activity();
         }
         let mut entry = self.guest_seats.seats.remove(index);
+        // Requests dispatched before this frame may have moved the focused window away.
+        self.confine_driven_focus(&mut entry.driven, Some(confinement.output));
         self.drive_seat(&mut entry.driven, frame, confinement);
         self.guest_seats.seats.insert(index, entry);
+    }
+
+    /// [`State::reconcile_driven_seats`] for the guests.
+    pub(super) fn reconcile_guest_seats(&mut self) {
+        for index in 0..self.guest_seats.seats.len() {
+            let entry = &self.guest_seats.seats[index];
+            let output = self
+                .guest_confinement(&entry.output)
+                .map(|confinement| confinement.output);
+            let escaped = self.driven_focus_escaped(&entry.driven, output);
+            if !escaped.any() {
+                continue;
+            }
+            let mut entry = self.guest_seats.seats.remove(index);
+            self.drop_escaped_driven_focus(&mut entry.driven, escaped);
+            self.guest_seats.seats.insert(index, entry);
+        }
     }
 
     /// Releases whatever the guest held, drops its focus and takes its seat away.
