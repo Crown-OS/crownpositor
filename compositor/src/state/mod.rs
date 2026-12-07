@@ -44,6 +44,7 @@ use calloop::EventLoop;
 use smithay::{
     desktop::find_popup_root_surface,
     input::pointer::{CursorIcon, CursorImageStatus},
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
@@ -170,8 +171,35 @@ impl State {
             .and_then(|popup| find_popup_root_surface(&popup).ok())
             .unwrap_or(root);
         match self.shell.output_showing(&root) {
-            Some(output) => self.backend.queue_redraw(Some(&output)),
+            Some(output) => {
+                self.backend.queue_redraw(Some(&output));
+                self.queue_redraw_for_agent_output(&output);
+            }
             None => self.queue_redraw(),
+        }
+    }
+
+    /// An agent output is drawn on the monitor that watches it and in the agent tiles of an
+    /// open Space Control, which repaint only when asked once the glow stands still.
+    fn queue_redraw_for_agent_output(&mut self, output: &Output) {
+        let Some(agent) = self
+            .shell
+            .monitor(output)
+            .map(|monitor| monitor.id())
+            .filter(|_| self.agent_workspaces.owns_output(output))
+        else {
+            return;
+        };
+        let viewers: Vec<Output> = self
+            .shell
+            .shown_monitors()
+            .filter(|monitor| {
+                monitor.watched_agent_output() == Some(agent) || monitor.spacecontrol().is_visible()
+            })
+            .map(|monitor| monitor.output().clone())
+            .collect();
+        for viewer in &viewers {
+            self.backend.queue_redraw(Some(viewer));
         }
     }
 
