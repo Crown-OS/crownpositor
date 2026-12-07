@@ -144,8 +144,18 @@ mod tests {
         let pool = pool().ok_or("handles")?;
         let heads = slots(&pool, [Some(pool.crtcs[0]), Some(pool.crtcs[1]), None]);
         let none = HashSet::new();
-        let swap = request(&[("DP-2", false), ("HDMI-A-1", true)]);
+        let swap = request(&[("DP-1", false), ("HDMI-A-1", true)]);
         assert!(fits(&pool.topology, &heads, swap, &none));
+        Ok(())
+    }
+
+    #[test]
+    fn a_lit_monitor_is_not_moved_off_its_crtc() -> Result<(), &'static str> {
+        let pool = pool().ok_or("handles")?;
+        let heads = slots(&pool, [Some(pool.crtcs[0]), Some(pool.crtcs[1]), None]);
+        let none = HashSet::new();
+        let needs_the_crtc_of_dp_1 = request(&[("DP-2", false), ("HDMI-A-1", true)]);
+        assert!(!fits(&pool.topology, &heads, needs_the_crtc_of_dp_1, &none));
         Ok(())
     }
 

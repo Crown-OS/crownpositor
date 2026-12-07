@@ -640,7 +640,12 @@ fn bring_up_all(state: &mut State) {
         .collect();
     for (name, node, connector) in &waiting {
         if lit.contains(name) {
-            light_head(state, *node, *connector);
+            let lighting_on_this_gpu: Vec<connector::Handle> = waiting
+                .iter()
+                .filter(|(other, other_node, _)| other_node == node && lit.contains(other))
+                .map(|(.., other)| *other)
+                .collect();
+            light_head(state, *node, *connector, &lighting_on_this_gpu);
         } else {
             tracing::info!(output = name, "monitor stays off; the config disables it");
         }
@@ -687,7 +692,7 @@ pub fn enable_configured_head(
     node: DrmNode,
     connector: connector::Handle,
 ) -> anyhow::Result<()> {
-    light_head(state, node, connector);
+    light_head(state, node, connector, &[]);
 
     let enabled = state
         .backend
@@ -718,12 +723,18 @@ fn bring_up_head(state: &mut State, node: DrmNode, connector: connector::Handle)
         state.refresh_output_heads();
         return;
     }
-    light_head(state, node, connector);
+    light_head(state, node, connector, &[]);
 }
 
 /// Lights a head with the config's mode on a free CRTC, whatever the config
-/// says about whether it should be on.
-fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
+/// says about whether it should be on. `lighting` are the heads that light
+/// next, which the CRTC is chosen to leave room for.
+fn light_head(
+    state: &mut State,
+    node: DrmNode,
+    connector: connector::Handle,
+    lighting: &[connector::Handle],
+) {
     // Cloned out so the device borrow ends before `assign_crtc` needs its own.
     let head = state
         .backend
@@ -755,7 +766,7 @@ fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
 
     // Ask for a CRTC against the heads that are meant to be on, rather than
     // taking whatever the scanner reserved.
-    let Some(crtc) = assign_crtc(state, node, connector) else {
+    let Some(crtc) = assign_crtc(state, node, connector, lighting) else {
         tracing::warn!(
             output = head.name,
             "no CRTC is free for this monitor; it stays dark"
@@ -776,14 +787,17 @@ fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
 }
 
 /// A CRTC for `connector`, keeping every already-lit head on the one it has.
+/// It leaves room for the heads of `lighting` on this GPU when it can, so
+/// that one of them does not lose the only CRTC that can drive it.
 fn assign_crtc(
     state: &mut State,
     node: DrmNode,
     connector: connector::Handle,
+    lighting: &[connector::Handle],
 ) -> Option<crtc::Handle> {
     let device = state.backend.kms()?.devices.get(&node)?;
 
-    let mut wanted: Vec<connector::Handle> = device
+    let lit: Vec<connector::Handle> = device
         .heads
         .values()
         .filter(|head| head.state.is_enabled())
@@ -794,15 +808,23 @@ fn assign_crtc(
         .values()
         .filter_map(|head| head.state.crtc().map(|crtc| (head.connector, crtc)))
         .collect();
-    wanted.push(connector);
+    let next: Vec<connector::Handle> = lighting
+        .iter()
+        .filter(|other| **other != connector && device.heads.contains_key(other))
+        .filter(|other| !lit.contains(other))
+        .copied()
+        .collect();
 
-    match crtc_pool::assign(&device.drm, &wanted, &pinned, &device.leased_crtcs) {
-        Ok(assignment) => assignment.get(&connector).copied(),
-        Err(err) => {
-            tracing::debug!(%err, "CRTC assignment failed");
-            None
-        }
-    }
+    let with_room = [lit.as_slice(), &[connector], next.as_slice()].concat();
+    let alone = [lit.as_slice(), &[connector]].concat();
+    [with_room, alone]
+        .iter()
+        .find_map(|wanted| {
+            crtc_pool::assign(&device.drm, wanted, &pinned, &device.leased_crtcs)
+                .inspect_err(|err| tracing::debug!(%err, "CRTC assignment failed"))
+                .ok()
+        })
+        .and_then(|assignment| assignment.get(&connector).copied())
 }
 
 fn device_removed(state: &mut State, node: DrmNode) {
