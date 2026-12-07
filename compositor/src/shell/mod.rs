@@ -1676,7 +1676,7 @@ impl Shell {
         let info = tile.info();
         let requested = insets.content_size(rect.size);
         let kept = info.aspect.map_or(requested, |ratio| {
-            let driver = aspect::Driver::of(edges, tile.content_size(), requested);
+            let driver = aspect::Driver::of(edges, ratio, requested);
             aspect::follow(ratio, requested, driver)
         });
         let content = info.constrain(kept);
