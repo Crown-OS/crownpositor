@@ -68,6 +68,8 @@ pub struct InputState {
     pub injected_held: protocols::crownos_input::HeldInput,
     /// The scale of the pinch Alt + scroll is emulating, while one is going.
     pub scroll_pinch_scale: Option<f64>,
+    /// Buttons a watched agent workspace took the press of, so it takes the release too.
+    pub agent_view_buttons: HashSet<u32>,
 }
 
 impl InputState {
@@ -94,6 +96,7 @@ impl InputState {
             emulated_touch: None,
             injected_held: protocols::crownos_input::HeldInput::default(),
             scroll_pinch_scale: None,
+            agent_view_buttons: HashSet::new(),
         }
     }
 }

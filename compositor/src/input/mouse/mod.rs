@@ -125,11 +125,15 @@ impl State {
 
         // And an open overview owns it the same way: the thumbnails highlight
         // under the cursor and the windows they stand for hear nothing.
-        if self.overview_motion(location)
+        let mode_took_it = self.overview_motion(location)
             || self.window_control_motion(location)
-            || self.mode_owns_input()
-            || self.agent_view_motion(location)
-        {
+            || self.mode_owns_input();
+        if mode_took_it || self.agent_view_motion(location) {
+            // A watched agent workspace takes the pointer from the client under
+            // it now, so nothing later in this dispatch reaches that client.
+            if !mode_took_it {
+                self.update_pointer_focus();
+            }
             self.queue_redraw_at(previous);
             self.queue_redraw_at(location);
             return;
@@ -229,6 +233,15 @@ impl State {
         // A click in the overview picks a window or a workspace, or drops a
         // window it was carrying. None of it reaches a client.
         let at = self.input.pointer_location;
+        let button = event.button_code();
+        // The release of a press a watched agent workspace took is its own too, even when
+        // the view has gone since. Any other release goes on, so a grab can finish.
+        if state == ButtonState::Released && self.input.agent_view_buttons.remove(&button) {
+            if button == decoration::LEFT_BUTTON {
+                self.agent_view_button(at, false);
+            }
+            return;
+        }
         if !pointer.is_grabbed() {
             let taken = match state {
                 ButtonState::Pressed => self.overview_press(at),
@@ -237,9 +250,15 @@ impl State {
             if taken || self.mode_owns_input() {
                 return;
             }
-            if self.agent_view_button(at, state == ButtonState::Pressed) {
-                return;
+        }
+        // A press there reaches no client, not even one that holds a grab. Only the primary
+        // button works the Takeover button.
+        if state == ButtonState::Pressed && self.pointer_over_agent_view(at) {
+            self.input.agent_view_buttons.insert(button);
+            if button == decoration::LEFT_BUTTON {
+                self.agent_view_button(at, true);
             }
+            return;
         }
 
         // Which frame the click belongs to, decided before the dispatch and

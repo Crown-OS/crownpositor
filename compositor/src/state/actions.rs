@@ -292,11 +292,22 @@ impl State {
             return;
         }
 
+        // A watched agent workspace owns it the same way. Leaving the client
+        // cancels a pinch or a hold it was in the middle of.
+        let over_agent_view = self.pointer_over_agent_view(location);
+        if over_agent_view {
+            self.release_unfocused_pointer_constraint();
+            // The leave below cancels an Alt + scroll pinch too; its scale must not carry
+            // into the next one.
+            self.input.scroll_pinch_scale = None;
+        }
+        let owned = self.mode_owns_input() || self.shell.lock_screen.is_active() || over_agent_view;
+
         // The overview owns the pointer outright, so every client is told it
         // left and hears nothing more until it closes. Handing that leave over
         // is also what takes the cursor back: a client that had hidden it has
         // no say over the pointer any more.
-        let under = match self.mode_owns_input() || self.shell.lock_screen.is_active() {
+        let under = match owned {
             true => {
                 if self.input.cursor.reclaim() {
                     self.queue_pointer_redraw();

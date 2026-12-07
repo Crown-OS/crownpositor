@@ -14,11 +14,15 @@ use crate::{
 };
 
 impl State {
-    /// The monitor under `at` that shows an agent workspace, and `at` in its own space.
+    /// The monitor under `at` that shows an agent workspace, and `at` in its own space. A
+    /// locked session shows the lock there instead.
     fn watching_monitor_at(
         &self,
         at: Point<f64, Logical>,
     ) -> Option<(OutputId, Point<f64, Logical>)> {
+        if self.shell.is_locked() {
+            return None;
+        }
         let monitor = self.shell.monitor_at(at)?;
         let view = monitor.agent_view()?;
         (view.phase() == ViewPhase::Watching && !monitor.spacecontrol().is_visible())
