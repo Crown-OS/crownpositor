@@ -351,7 +351,15 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                 }
             }
             UdevEvent::Removed { device_id } => {
-                if let Ok(node) = DrmNode::from_dev_id(device_id) {
+                // Not `DrmNode::from_dev_id`: it reads sysfs, and the kernel
+                // can remove the device's sysfs entry before this event comes.
+                let node = state.backend.kms().and_then(|kms| {
+                    kms.devices
+                        .keys()
+                        .find(|node| node.dev_id() == device_id)
+                        .copied()
+                });
+                if let Some(node) = node {
                     device_removed(state, node);
                 }
             }
@@ -869,6 +877,17 @@ fn device_removed(state: &mut State, node: DrmNode) {
         kms.gpu_manager.as_mut().remove_node(&device.render_node);
     }
     handle.remove(device.drm_token);
+    let device_fd = device.drm.device_fd().device_fd();
+    drop(device);
+    // libseat keeps the device open until it is closed through the session.
+    match TryInto::<std::os::fd::OwnedFd>::try_into(device_fd) {
+        Ok(fd) => {
+            if let Err(err) = kms.session.close(fd) {
+                tracing::warn!(?err, %node, "failed to close the GPU through the session");
+            }
+        }
+        Err(_) => tracing::warn!(%node, "the GPU stays open: its file descriptor is still in use"),
+    }
     kms.rename_heads_that_are_off();
     tracing::info!(%node, "GPU removed");
     state.refresh_output_heads();
