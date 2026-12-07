@@ -68,6 +68,7 @@ impl WindowControlHandler for State {
             tracing::info!(target: AUDIT, %id, workspace, "move to agent workspace");
             if self.shell.move_tile(id, to) {
                 self.report_window_move(SwitchMethod::WindowControl, ORIGIN);
+                self.track_agent_window(number, id);
                 self.settle_shell();
             }
             return;

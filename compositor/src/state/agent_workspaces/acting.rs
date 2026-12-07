@@ -10,8 +10,7 @@ impl State {
     /// not on screen gives no glow.
     pub fn agent_acting_on(&mut self, owner: &AgentWorkspace, window: &str) {
         let Some(color) = self
-            .agent_workspaces
-            .position_of(owner)
+            .granted_position(owner)
             .map(|index| self.agent_workspaces.entries[index].color)
         else {
             return;
