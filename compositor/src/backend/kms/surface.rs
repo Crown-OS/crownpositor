@@ -325,7 +325,7 @@ pub fn enable_head(
     let hdr = wants_hdr(setting) && head.edid.as_ref().is_some_and(EdidInfo::supports_hdr);
     let deep_color = wants_deep_color(setting) || hdr;
     let allocator = device.create_allocator(&gbm, api, vulkan);
-    let compositor = SurfaceCompositor::new(
+    let compositor = match SurfaceCompositor::new(
         smithay::output::OutputModeSource::Auto(output.downgrade()),
         drm_surface,
         // Default plane set: the compositor filters what scanout may use per
@@ -337,8 +337,18 @@ pub fn enable_head(
         renderer_formats,
         device.drm.cursor_size(),
         Some(gbm.clone()),
-    )
-    .with_context(|| format!("failed to create the DRM compositor for {}", head.name))?;
+    ) {
+        Ok(compositor) => compositor,
+        Err(err) => {
+            // The output is already on the desktop, and a monitor that stays
+            // dark must not keep it there.
+            state.output_removed(&output);
+            return Err(anyhow::Error::new(err).context(format!(
+                "failed to create the DRM compositor for {}",
+                head.name
+            )));
+        }
+    };
     let luminance = hdr.then(|| panel_luminance(head.edid.as_ref()));
     if let Some(monitor) = shell.monitor_mut(&output) {
         let color = monitor.color_mut();
