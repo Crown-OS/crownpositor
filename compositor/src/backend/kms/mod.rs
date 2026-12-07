@@ -303,6 +303,10 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                             // The other VT scribbled over the planes; buffer
                             // ages are meaningless now, so force full redraws.
                             surface.compositor.reset_buffers();
+                            if let Err(err) = surface.compositor.reset_state() {
+                                tracing::warn!(%err, output = surface.output.name(), "failed to read the CRTC state again");
+                            }
+                            surface.forget_lost_flip();
                             surface.reset_tearing();
                             // A panel blanked before the switch stays blanked,
                             // but its CRTC was reset, so the state has to be

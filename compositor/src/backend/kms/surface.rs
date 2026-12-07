@@ -178,6 +178,16 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Stops waiting for a page flip whose event can no longer come, because
+    /// the CRTC was reset or the driver dropped the flip, and renders again.
+    /// A late event for that flip finds a queued frame and leaves it queued.
+    pub fn forget_lost_flip(&mut self) {
+        if matches!(self.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+            self.redraw_state = RedrawState::Queued;
+        }
+        self.present_watch.forget();
+    }
+
     /// The CRTC was reset or handed away, so nothing an async flip left on
     /// it holds any more.
     pub fn reset_tearing(&mut self) {
@@ -955,6 +965,13 @@ fn on_present_watch(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Tim
         Some(remaining) => TimeoutAction::ToDuration(remaining),
         None => {
             surface.present_watch.timer = None;
+            if active && matches!(surface.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+                tracing::warn!(
+                    output = surface.output.name(),
+                    "no page flip event came; rendering again"
+                );
+                surface.forget_lost_flip();
+            }
             TimeoutAction::Drop
         }
     }
@@ -1081,10 +1098,11 @@ pub fn on_vblank(
     let redraw_needed = match std::mem::take(&mut surface.redraw_state) {
         RedrawState::WaitingForVBlank { redraw_needed } => redraw_needed,
         other => {
-            // Only reachable through driver bugs (spurious vblank); recover
-            // rather than poison the state machine.
-            tracing::warn!(state = ?other, "vblank in unexpected redraw state");
-            false
+            // A late event for a flip that was given up as lost, or a
+            // spurious vblank from the driver. What is scheduled stays.
+            tracing::debug!(state = ?other, "vblank in unexpected redraw state");
+            surface.redraw_state = other;
+            return;
         }
     };
 
