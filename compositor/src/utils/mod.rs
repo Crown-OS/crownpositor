@@ -21,6 +21,7 @@ pub mod process_env;
 pub mod raster;
 pub mod region;
 pub mod runtime;
+pub mod same_file;
 pub mod scale;
 pub mod secrets_daemon;
 pub mod squircle;

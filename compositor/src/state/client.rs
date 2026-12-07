@@ -16,7 +16,7 @@ use smithay::{
 
 use crate::utils::{
     app_key::{PeerProcess, host_key, sandboxed_key},
-    client_identity,
+    client_identity::{self, KnownExecutable},
 };
 
 #[derive(Default)]
@@ -33,6 +33,9 @@ pub struct ClientState {
     pub app_key: Option<AppKey>,
     /// The process that connected, unless the client is sandboxed.
     pub peer_process: Option<PeerProcess>,
+    /// Which of our programs the client is, decided as it connected. Never
+    /// set for a sandboxed client or one that preloads other code.
+    pub known_executable: Option<KnownExecutable>,
     /// Which part of the Android runtime the client is, decided as it
     /// connected. See [`crate::utils::client_identity`].
     pub android_peer: Option<AndroidPeer>,
@@ -77,9 +80,11 @@ impl ClientState {
             self.app_key = sandboxed_key(context, &stream);
         } else if let Some((key, process)) = host_key(&stream) {
             self.app_key = Some(key);
+            self.known_executable = (!process.is_preloaded())
+                .then(|| KnownExecutable::of_executable(process.executable()))
+                .flatten();
+            self.android_peer = client_identity::unsandboxed_android_peer(self.known_executable);
             self.peer_process = Some(process);
-            self.android_peer =
-                client_identity::unsandboxed_android_peer(self.verified_executable());
         }
         if let Err(err) = display_handle.insert_client(stream, Arc::new(self)) {
             tracing::warn!(%err, "failed to insert a wayland client");
