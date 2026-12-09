@@ -13,7 +13,7 @@ pub use crownos_config::{Appearance, Display, Keybinds};
 pub use repeat::repeat_info;
 pub use rules::{ResolvedRule, WindowRules};
 pub use startup::split_argv;
-pub use watch::{Update, Watch};
+pub use watch::{PointerSetting, Update, Watch};
 
 use crownos_config::{load, load_strict};
 

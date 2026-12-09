@@ -35,6 +35,7 @@ pub enum Update {
     SwapCapsAndEsc(bool),
     KeyboardRepeatDelay(u16),
     KeyboardRepeatRate(u16),
+    Pointer(PointerSetting),
     CustomKeybinds(Vec<Binding>),
     AppKeybinds(Vec<AppKeybind>),
     Launcher(Keybind),
@@ -48,6 +49,16 @@ pub enum Update {
     Agents(Box<Agents>),
     VisualContext(Box<VisualContext>),
     ContextAccess(Box<ContextAccess>),
+}
+
+/// A changed mouse or trackpad key of `input.ron`.
+#[derive(Debug, Clone, Copy)]
+pub enum PointerSetting {
+    MouseAcceleration(bool),
+    MouseNaturalScroll(bool),
+    MouseSensitivity(f64),
+    TrackpadNaturalScroll(bool),
+    TrackpadSensitivity(f64),
 }
 
 /// The live subscriptions. Dropping it stops every one of them.
@@ -85,6 +96,21 @@ impl Watch {
                     Update::KeyboardRepeatDelay,
                 ),
                 key(&sink, input::KeyboardRepeatRate, Update::KeyboardRepeatRate),
+                key(&sink, input::MouseAcceleration, |on| {
+                    Update::Pointer(PointerSetting::MouseAcceleration(on))
+                }),
+                key(&sink, input::MouseNaturalScroll, |on| {
+                    Update::Pointer(PointerSetting::MouseNaturalScroll(on))
+                }),
+                key(&sink, input::MouseSensitivity, |sensitivity| {
+                    Update::Pointer(PointerSetting::MouseSensitivity(sensitivity))
+                }),
+                key(&sink, input::TrackpadNaturalScroll, |on| {
+                    Update::Pointer(PointerSetting::TrackpadNaturalScroll(on))
+                }),
+                key(&sink, input::TrackpadSensitivity, |sensitivity| {
+                    Update::Pointer(PointerSetting::TrackpadSensitivity(sensitivity))
+                }),
                 key(&sink, keybinds::CustomKeybinds, Update::CustomKeybinds),
                 key(&sink, keybinds::AppKeybinds, Update::AppKeybinds),
                 key(&sink, keybinds::Launcher, Update::Launcher),
