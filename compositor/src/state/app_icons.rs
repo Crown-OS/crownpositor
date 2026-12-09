@@ -165,11 +165,23 @@ impl State {
         let Some(farewell) = self.farewell(id) else {
             return false;
         };
-        let Some(snapshot) = self
+        // A client that exited, or dropped its buffers before destroying the
+        // toplevel, has nothing left to capture: its last imported texture
+        // stands in for the frame it never got to show.
+        let snapshot = self
             .backend
             .with_gles(|renderer| Snapshot::capture(renderer, &window, scale))
             .flatten()
-        else {
+            .or_else(|| {
+                let frame = self.shell.last_frame(id).cloned();
+                tracing::debug!(
+                    ?id,
+                    kept = frame.is_some(),
+                    "the window is gone; it closes from its last frame"
+                );
+                frame.map(Snapshot::from_texture)
+            });
+        let Some(snapshot) = snapshot else {
             return false;
         };
         self.shell.close_into(id, snapshot, farewell)

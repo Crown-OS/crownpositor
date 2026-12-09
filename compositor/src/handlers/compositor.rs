@@ -1,5 +1,8 @@
 use smithay::{
-    backend::renderer::utils::on_commit_buffer_handler,
+    backend::renderer::{
+        Renderer,
+        utils::{RendererSurfaceStateUserData, on_commit_buffer_handler},
+    },
     reexports::wayland_server::{
         Client,
         protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
@@ -8,6 +11,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
+            with_states,
         },
     },
 };
@@ -43,6 +47,7 @@ impl CompositorHandler for State {
         // A toplevel hidden with a null buffer unmaps while its last texture
         // is still alive, so the close animation can be drawn from it.
         xdg_shell::unmap_hidden_toplevel(self, surface, committed);
+        self.keep_last_frame(surface);
 
         on_commit_buffer_handler::<Self>(surface);
 
@@ -60,6 +65,38 @@ impl CompositorHandler for State {
     }
 
     fn destroyed(&mut self, _surface: &WlSurface) {}
+}
+
+impl State {
+    /// Keeps the texture a window shows now, before a new buffer of this
+    /// commit replaces it. A client that exits, or drops its buffers before
+    /// it destroys the toplevel, still gets a close drawn from this frame.
+    /// Smithay imports a buffer only when it is drawn and drops the texture
+    /// when the next buffer is committed, so after the buffer handler the
+    /// texture is gone.
+    fn keep_last_frame(&mut self, surface: &WlSurface) {
+        let root = root_surface(surface);
+        let Some(id) = self.shell.window_id(&root) else {
+            return;
+        };
+        let frame = self
+            .backend
+            .with_gles(|renderer| {
+                with_states(&root, |states| {
+                    states
+                        .data_map
+                        .get::<RendererSurfaceStateUserData>()?
+                        .lock()
+                        .ok()?
+                        .texture(renderer.context_id())
+                        .cloned()
+                })
+            })
+            .flatten();
+        if let Some(frame) = frame {
+            self.shell.note_frame(id, frame);
+        }
+    }
 }
 
 impl BufferHandler for State {
