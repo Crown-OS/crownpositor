@@ -645,7 +645,10 @@ mod tests {
     #[test]
     fn an_icc_description_has_no_transform() {
         let description = Registry::new().intern(DescriptionKind::Icc(IccData::new(vec![1, 2, 3])));
-        assert_eq!(SurfaceTransform::for_description(&description, &OutputEncoding::sdr()), None);
+        assert_eq!(
+            SurfaceTransform::for_description(&description, &OutputEncoding::sdr()),
+            None
+        );
     }
 
     #[test]

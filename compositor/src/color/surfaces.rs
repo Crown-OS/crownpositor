@@ -48,15 +48,15 @@ impl DescribedSurfaces {
                 })
             })
             .collect();
-        let fallback = (!output.is_sdr()).then(|| {
+        let fallback = if output.is_sdr() {
+            None
+        } else {
             let srgb = Registry::new().intern(output_encoding());
-            let transform = SurfaceTransform::for_description(&srgb, output)
-                .expect("the SDR encoding always converts");
-            Conversion {
+            SurfaceTransform::for_description(&srgb, output).map(|transform| Conversion {
                 transform,
                 description: 0,
-            }
-        });
+            })
+        };
         ColorConversions::new(conversions, fallback, *output)
     }
 }

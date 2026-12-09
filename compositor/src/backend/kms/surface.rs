@@ -62,6 +62,7 @@ use crate::{
             KmsState,
             deep_color::{color_formats, wants_deep_color, wants_hdr},
             feedback::SurfaceFeedback,
+            hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
             present_watch::{PATIENCE, PresentWatch},
             renderer,
@@ -322,32 +323,27 @@ pub fn enable_head(
         Some(gbm.clone()),
     )
     .with_context(|| format!("failed to create the DRM compositor for {}", head.name))?;
+    let luminance = hdr.then(|| panel_luminance(head.edid.as_ref()));
     if let Some(monitor) = shell.monitor_mut(&output) {
-        monitor.color_mut().depth = ScanoutDepth::of_format(compositor.format());
         let color = monitor.color_mut();
-        if hdr {
-            let hdr_metadata = head.edid.as_ref().and_then(|edid| edid.hdr);
-            let peak = hdr_metadata.and_then(|hdr| hdr.max_luminance).unwrap_or(1_000.0);
-            let min = hdr_metadata.and_then(|hdr| hdr.min_luminance).unwrap_or(0.0);
-            let reference = setting
-                .and_then(|setting| setting.sdr_reference_luminance)
-                .unwrap_or(203);
-            color.set_hdr(f64::from(reference), f64::from(peak), f64::from(min));
-        } else {
-            color.set_sdr();
+        color.depth = ScanoutDepth::of_format(compositor.format());
+        match luminance {
+            Some(luminance) => {
+                let reference = setting
+                    .and_then(|setting| setting.sdr_reference_luminance)
+                    .unwrap_or(DEFAULT_SDR_REFERENCE);
+                color.set_hdr(
+                    f64::from(reference),
+                    f64::from(luminance.peak),
+                    f64::from(luminance.black),
+                );
+            }
+            None => {
+                color.set_sdr();
+            }
         }
     }
-    super::props::set_hdr(
-        &device.drm,
-        connector,
-        hdr.then(|| {
-            let hdr_metadata = head.edid.as_ref().and_then(|edid| edid.hdr);
-            (
-                hdr_metadata.and_then(|hdr| hdr.max_luminance).unwrap_or(1_000.0),
-                hdr_metadata.and_then(|hdr| hdr.min_luminance).unwrap_or(0.0),
-            )
-        }),
-    );
+    set_hdr_signal(&device.drm, connector, luminance);
 
     let vrr_support = compositor
         .vrr_supported(connector)

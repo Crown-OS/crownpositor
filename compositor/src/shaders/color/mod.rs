@@ -151,7 +151,10 @@ mod tests {
             primaries: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         };
         let declared = ColorConvertShader::uniforms();
-        let values = ColorConvertShader::uniform_values(transform, &crate::color::pipeline::OutputEncoding::sdr());
+        let values = ColorConvertShader::uniform_values(
+            transform,
+            &crate::color::pipeline::OutputEncoding::sdr(),
+        );
         for value in &values {
             assert!(
                 declared.iter().any(|name| name.name == value.name),
@@ -174,7 +177,10 @@ mod tests {
             headroom: 1.0,
             primaries: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         };
-        let values = ColorConvertShader::uniform_values(transform, &crate::color::pipeline::OutputEncoding::sdr());
+        let values = ColorConvertShader::uniform_values(
+            transform,
+            &crate::color::pipeline::OutputEncoding::sdr(),
+        );
         let matrix = &values[4];
         assert_eq!(
             matrix.value,

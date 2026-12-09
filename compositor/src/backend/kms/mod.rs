@@ -15,6 +15,7 @@ pub mod crtc_pool;
 pub mod deep_color;
 pub mod device;
 pub mod feedback;
+pub mod hdr_signal;
 pub mod head;
 pub mod head_names;
 pub mod lighting;
