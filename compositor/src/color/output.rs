@@ -100,11 +100,6 @@ impl OutputColor {
         std::mem::replace(&mut self.hdr, false)
     }
 
-    /// Whether the framebuffer scans out BT.2020 PQ.
-    pub fn hdr(&self) -> bool {
-        self.hdr
-    }
-
     /// How the framebuffer is encoded.
     pub fn encoding(&self) -> OutputEncoding {
         if self.hdr {
