@@ -17,7 +17,7 @@ use smithay::{
 
 use protocols::crownos_android_shell::SizeLock;
 
-use super::xdg_decoration::requested_chrome;
+use super::{committed_buffer::CommittedBuffer, xdg_decoration::requested_chrome};
 use crate::{
     layout::placement,
     shell::{
@@ -270,9 +270,15 @@ impl State {
         })
     }
 
-    /// Promotes a pending toplevel once its first buffer lands.
-    pub fn map_pending(&mut self, surface: &WlSurface) -> Option<WindowId> {
-        if !self.shell.pending_unmapped(surface) {
+    /// Promotes a pending toplevel once its first buffer lands. A window
+    /// hidden with a null buffer waits in `unmapped` until a commit attaches
+    /// a buffer again.
+    pub fn map_pending(
+        &mut self,
+        surface: &WlSurface,
+        committed: CommittedBuffer,
+    ) -> Option<WindowId> {
+        if committed != CommittedBuffer::Attached || !self.shell.pending_unmapped(surface) {
             return None;
         }
 
@@ -532,16 +538,50 @@ fn size_hints(surface: &WlSurface) -> (Size<i32, Logical>, Size<i32, Logical>) {
     })
 }
 
-/// Sends the initial configure once a surface has committed for the first time.
-pub fn handle_commit(state: &mut State, surface: &WlSurface) {
-    state.map_pending(surface);
+/// Unmaps a shown toplevel whose client committed a null buffer.
+///
+/// GTK, Qt and Chromium hide a dialog this way, sometimes long before they
+/// destroy it — and the portal file chooser stays hidden forever. The tile
+/// has no content anymore, so it leaves the layout and the window waits in
+/// `unmapped` for a re-show, which maps it again through [`map_pending`].
+/// Runs before `on_commit_buffer_handler`, while the last texture is still
+/// alive, so the close animation can be drawn from the last frame.
+pub fn unmap_hidden_toplevel(state: &mut State, surface: &WlSurface, committed: CommittedBuffer) {
+    if committed != CommittedBuffer::Removed {
+        return;
+    }
+    let Some(id) = state.shell.window_id(surface) else {
+        return;
+    };
+    let Some(window) = state
+        .shell
+        .window_for_surface(surface)
+        .filter(|window| window.toplevel().is_some())
+        .cloned()
+    else {
+        return;
+    };
+    state.shell.forget_carried(id);
+    if !state.close_window(id) {
+        state.shell.remove_tile(id);
+    }
+    state.shell.push_unmapped(window, surface.clone());
+    state.shell.menus.forget(id);
+    state.queue_redraw();
+}
 
-    if let Some(toplevel) = state
+/// Sends the initial configure once a surface has committed for the first time.
+pub fn handle_commit(state: &mut State, surface: &WlSurface, committed: CommittedBuffer) {
+    state.map_pending(surface, committed);
+
+    let toplevel = state
         .shell
         .window_for_surface(surface)
         .and_then(Window::toplevel)
         .cloned()
-    {
+        .or_else(|| state.shell.pending_toplevel(surface));
+
+    if let Some(toplevel) = toplevel {
         let initial_configure_sent = with_states(surface, |states| {
             states
                 .data_map
@@ -552,7 +592,10 @@ pub fn handle_commit(state: &mut State, surface: &WlSurface) {
                 .initial_configure_sent
         });
 
-        if !initial_configure_sent {
+        // The commit that hides a toplevel resets its configure state, but
+        // the client must commit again before it gets the new initial
+        // configure.
+        if !initial_configure_sent && committed != CommittedBuffer::Removed {
             toplevel.send_configure();
         }
     }

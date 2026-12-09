@@ -13,7 +13,9 @@ use smithay::{
 };
 
 use crate::{
-    handlers::{commit_timing, drm_syncobj, layer_shell, xdg_shell},
+    handlers::{
+        commit_timing, committed_buffer::CommittedBuffer, drm_syncobj, layer_shell, xdg_shell,
+    },
     state::{ClientState, State},
     utils::surface::root_surface,
 };
@@ -37,6 +39,11 @@ impl CompositorHandler for State {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        let committed = CommittedBuffer::of(surface);
+        // A toplevel hidden with a null buffer unmaps while its last texture
+        // is still alive, so the close animation can be drawn from it.
+        xdg_shell::unmap_hidden_toplevel(self, surface, committed);
+
         on_commit_buffer_handler::<Self>(surface);
 
         if !is_sync_subsurface(surface)
@@ -45,7 +52,7 @@ impl CompositorHandler for State {
             window.on_commit();
         }
 
-        xdg_shell::handle_commit(self, surface);
+        xdg_shell::handle_commit(self, surface, committed);
         self.handle_layer_commit(surface);
         self.shell.advertise_output(surface);
         self.queue_redraw_for_surface(surface);

@@ -63,7 +63,7 @@ use smithay::{
     utils::{IsAlive, Logical, Point, Rectangle, Size},
     wayland::shell::{
         wlr_layer::{KeyboardInteractivity, Layer, WlrLayerShellState},
-        xdg::{ToplevelStateSet, XdgShellState},
+        xdg::{ToplevelStateSet, ToplevelSurface, XdgShellState},
     },
 };
 
@@ -911,6 +911,18 @@ impl Shell {
 
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<&Window> {
         self.tile(self.window_id(surface)?).map(Tile::window)
+    }
+
+    /// The toplevel waiting in `unmapped` for this surface, if any.
+    ///
+    /// A toplevel hidden with a null buffer has its configure state reset by
+    /// Smithay, so the remap handshake needs it while the window is still
+    /// outside the layout.
+    pub fn pending_toplevel(&self, surface: &WlSurface) -> Option<ToplevelSurface> {
+        self.unmapped
+            .iter()
+            .find(|entry| &entry.surface == surface)
+            .and_then(|entry| entry.window.toplevel().cloned())
     }
 
     pub fn pending_unmapped(&self, surface: &WlSurface) -> bool {
