@@ -55,6 +55,68 @@ pub fn primary_gpu(seat: &str) -> io::Result<Option<PathBuf>> {
     Ok(choose(&candidates).map(|candidate| candidate.path.clone()))
 }
 
+/// The node the compositing GPU `card` renders on. That is its own render
+/// node, except on a system on chip whose display controller has no renderer
+/// and whose GPU has no display (Apple silicon: apple-drm drives the panel,
+/// the GPU has only a render node). There it renders on the GPU's render node,
+/// because the display controller itself cannot render. Every other card,
+/// a firmware framebuffer included, keeps rendering as before.
+pub fn render_node(card: DrmNode, seat: &str) -> DrmNode {
+    let own = |node: DrmNode| node.node_with_type(NodeType::Render).and_then(Result::ok);
+    let others: Vec<(Option<DrmNode>, bool)> = udev::all_gpus(seat)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| DrmNode::from_path(path).ok())
+        .filter(|node| *node != card)
+        .map(|node| (own(node), has_connectors(node)))
+        .collect();
+    let chosen = render_node_of(own(card), is_firmware_framebuffer(card), &others);
+    match chosen {
+        Some(render) if own(card).is_none() => {
+            tracing::info!(%card, %render, "the display controller has no renderer; rendering on the GPU");
+            render
+        }
+        Some(render) => render,
+        None => card,
+    }
+}
+
+/// The choice behind [`render_node`]: the card's own render node, else the
+/// render node of a GPU with no display connectors, unless the card is a
+/// firmware framebuffer. `None` renders on the card node itself.
+fn render_node_of<T: Copy>(
+    own: Option<T>,
+    firmware_framebuffer: bool,
+    others: &[(Option<T>, bool)],
+) -> Option<T> {
+    if own.is_some() || firmware_framebuffer {
+        return own;
+    }
+    others
+        .iter()
+        .find_map(|&(render, has_connectors)| render.filter(|_| !has_connectors))
+}
+
+/// Whether the card has any connector, connected or not, in sysfs.
+fn has_connectors(node: DrmNode) -> bool {
+    let prefix = format!("card{}-", node.minor());
+    std::fs::read_dir("/sys/class/drm").is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+    })
+}
+
+/// simpledrm, efidrm and vesadrm show the firmware's framebuffer until the
+/// real driver takes over; they render through software, never on a GPU.
+fn is_firmware_framebuffer(node: DrmNode) -> bool {
+    std::fs::read_to_string(format!(
+        "/sys/class/drm/card{}/device/modalias",
+        node.minor()
+    ))
+    .is_ok_and(|alias| alias.contains("framebuffer"))
+}
+
 /// The best candidate, by the order in the module documentation.
 pub fn choose(candidates: &[GpuCandidate]) -> Option<&GpuCandidate> {
     candidates.iter().max_by_key(|candidate| {
@@ -116,6 +178,35 @@ mod tests {
 
     fn chosen(candidates: &[GpuCandidate]) -> Option<&str> {
         choose(candidates).and_then(|candidate| candidate.path.to_str())
+    }
+
+    #[test]
+    fn a_gpu_with_its_own_render_node_renders_on_it() {
+        assert_eq!(
+            render_node_of(Some(128), false, &[(Some(129), false)]),
+            Some(128)
+        );
+    }
+
+    #[test]
+    fn a_display_controller_renders_on_the_gpu_without_a_display() {
+        // Apple silicon: apple-drm has connectors and no render node; the
+        // GPU has a render node and no connectors.
+        assert_eq!(
+            render_node_of(None, false, &[(Some(128), false)]),
+            Some(128)
+        );
+    }
+
+    #[test]
+    fn a_firmware_framebuffer_keeps_rendering_on_itself() {
+        assert_eq!(render_node_of(None, true, &[(Some(128), false)]), None);
+    }
+
+    #[test]
+    fn a_card_without_a_render_node_does_not_borrow_a_display_gpu() {
+        assert_eq!(render_node_of(None, false, &[(Some(128), true)]), None);
+        assert_eq!(render_node_of::<u32>(None, false, &[]), None);
     }
 
     #[test]
