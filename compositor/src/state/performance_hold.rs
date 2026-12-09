@@ -34,6 +34,10 @@ trait PowerProfiles {
 /// stands. The bus is crossed only when the answer changes.
 #[derive(Default)]
 pub struct PerformanceHold {
+    /// The system bus connection the hold is asked on. power-profiles-daemon
+    /// drops a hold as soon as its holder leaves the bus, so this connection
+    /// must live as long as the hold.
+    bus: Option<Connection>,
     /// The cookie of the hold the daemon confirmed, released on the way
     /// down.
     cookie: Option<u32>,
@@ -61,26 +65,35 @@ impl State {
         self.performance_hold.requested = want;
         self.performance_hold.in_flight = true;
         let cookie = self.performance_hold.cookie;
+        let bus = self.performance_hold.bus.clone();
         self.common.tasks.run(
             async move {
-                let connection = Connection::system().await?;
-                let profiles = PowerProfilesProxy::new(&connection).await?;
-                if want {
-                    profiles
-                        .hold_profile("performance", "A game is in front", "crownpositor")
-                        .await
-                        .map(Some)
+                let bus = match bus {
+                    Some(bus) => bus,
+                    None => Connection::system().await?,
+                };
+                let profiles = PowerProfilesProxy::new(&bus).await?;
+                let cookie = if want {
+                    Some(
+                        profiles
+                            .hold_profile("performance", "A game is in front", "crownpositor")
+                            .await?,
+                    )
                 } else {
                     if let Some(cookie) = cookie {
                         profiles.release_profile(cookie).await?;
                     }
-                    Ok(None)
-                }
+                    None
+                };
+                Ok((bus, cookie))
             },
-            |state, answer: zbus::Result<Option<u32>>| {
+            |state, answer: zbus::Result<(Connection, Option<u32>)>| {
                 state.performance_hold.in_flight = false;
                 match answer {
-                    Ok(cookie) => state.performance_hold.cookie = cookie,
+                    Ok((bus, cookie)) => {
+                        state.performance_hold.bus = Some(bus);
+                        state.performance_hold.cookie = cookie;
+                    }
                     // Without the daemon there is no hold; the session
                     // still runs. Not retried until the game leaves, so a
                     // missing daemon does not spam the log.
