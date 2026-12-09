@@ -169,6 +169,10 @@ pub struct Surface {
     pub deep_color: bool,
     /// Whether it scans out BT.2100 PQ.
     pub hdr: bool,
+    /// Whether the frame queued to KMS is a locked one, until its vblank.
+    pub locked_frame_in_flight: Option<bool>,
+    /// Whether the frame on the screen is a locked one.
+    pub shows_locked_frame: bool,
     /// Whether the panel is powered.
     ///
     /// A blanked output keeps its `Output`, its workspaces and its windows —
@@ -178,6 +182,18 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Stops waiting for a page flip whose event can no longer come, because
+    /// the CRTC was reset or the driver dropped the flip, and renders again.
+    /// A late event for that flip finds a queued frame and leaves it queued.
+    pub fn forget_lost_flip(&mut self) {
+        if matches!(self.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+            self.redraw_state = RedrawState::Queued;
+        }
+        self.present_watch.forget();
+        self.locked_frame_in_flight = None;
+        self.shows_locked_frame = false;
+    }
+
     /// The CRTC was reset or handed away, so nothing an async flip left on
     /// it holds any more.
     pub fn reset_tearing(&mut self) {
@@ -309,7 +325,7 @@ pub fn enable_head(
     let hdr = wants_hdr(setting) && head.edid.as_ref().is_some_and(EdidInfo::supports_hdr);
     let deep_color = wants_deep_color(setting) || hdr;
     let allocator = device.create_allocator(&gbm, api, vulkan);
-    let compositor = SurfaceCompositor::new(
+    let compositor = match SurfaceCompositor::new(
         smithay::output::OutputModeSource::Auto(output.downgrade()),
         drm_surface,
         // Default plane set: the compositor filters what scanout may use per
@@ -321,8 +337,18 @@ pub fn enable_head(
         renderer_formats,
         device.drm.cursor_size(),
         Some(gbm.clone()),
-    )
-    .with_context(|| format!("failed to create the DRM compositor for {}", head.name))?;
+    ) {
+        Ok(compositor) => compositor,
+        Err(err) => {
+            // The output is already on the desktop, and a monitor that stays
+            // dark must not keep it there.
+            state.output_removed(&output);
+            return Err(anyhow::Error::new(err).context(format!(
+                "failed to create the DRM compositor for {}",
+                head.name
+            )));
+        }
+    };
     let luminance = hdr.then(|| panel_luminance(head.edid.as_ref()));
     if let Some(monitor) = shell.monitor_mut(&output) {
         let color = monitor.color_mut();
@@ -390,6 +416,8 @@ pub fn enable_head(
             vrr_gate: VrrGate::default(),
             deep_color,
             hdr,
+            locked_frame_in_flight: None,
+            shows_locked_frame: false,
             powered: true,
         },
     );
@@ -618,13 +646,10 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     // "now": springs get sampled at display time, which is what keeps motion
     // velocity constant even when render times wobble.
     let target_presentation_time = surface.frame_clock.next_presentation_time();
-    let dt = clock.tick_to(target_presentation_time);
-    shell.advance_animations(dt);
+    shell.advance_shared_animations(clock.tick_to(target_presentation_time));
+    shell.advance_output_animations(&surface.output, target_presentation_time);
     shell.surface_animations.advance(target_presentation_time);
-    let animating = shell.is_animating();
-    if !animating {
-        shell.settle_animations();
-    }
+    let animating = shell.is_animating_on(&surface.output);
 
     let mut renderer = match gpu_manager.renderer(
         primary_render_node,
@@ -722,7 +747,9 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     {
         Ok(result) => {
             present::track_primary_scanout(shell, &surface.output, &input.cursor, &result.states);
-            if shell.is_locked() {
+            // A locked frame counts once it is on the screen, not when it is
+            // drawn: KMS can still refuse it and keep the desktop up.
+            if result.is_empty && surface.shows_locked_frame && shell.is_locked() {
                 shell.output_drew_locked(&surface.output);
             }
             if let Some(feedback) = &surface.feedback {
@@ -810,6 +837,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
 
     if submitted {
+        surface.locked_frame_in_flight = Some(shell.is_locked());
         // The real vblank takes over: it anchors the frame clock and decides
         // whether another frame follows.
         if let Some(token) = estimated_vblank {
@@ -958,6 +986,13 @@ fn on_present_watch(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Tim
         Some(remaining) => TimeoutAction::ToDuration(remaining),
         None => {
             surface.present_watch.timer = None;
+            if active && matches!(surface.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+                tracing::warn!(
+                    output = surface.output.name(),
+                    "no page flip event came; rendering again"
+                );
+                surface.forget_lost_flip();
+            }
             TimeoutAction::Drop
         }
     }
@@ -992,7 +1027,10 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         }
     }
 
-    if shell.is_animating() || surface.commit_timers_waiting || surface.vrr_gate.is_pending() {
+    if shell.is_animating_on(&surface.output)
+        || surface.commit_timers_waiting
+        || surface.vrr_gate.is_pending()
+    {
         surface.redraw_state = RedrawState::Queued;
     }
 }
@@ -1019,6 +1057,12 @@ pub fn on_vblank(
     surface
         .present_watch
         .presented(surface.frame_clock.now(), &surface.output);
+    if let Some(locked) = surface.locked_frame_in_flight.take() {
+        surface.shows_locked_frame = locked;
+        if locked {
+            shell.output_drew_locked(&surface.output);
+        }
+    }
 
     // The moment of presentation, straight from the driver when it can say.
     let (presentation_time, sequence) = match &metadata {
@@ -1081,15 +1125,16 @@ pub fn on_vblank(
     let redraw_needed = match std::mem::take(&mut surface.redraw_state) {
         RedrawState::WaitingForVBlank { redraw_needed } => redraw_needed,
         other => {
-            // Only reachable through driver bugs (spurious vblank); recover
-            // rather than poison the state machine.
-            tracing::warn!(state = ?other, "vblank in unexpected redraw state");
-            false
+            // A late event for a flip that was given up as lost, or a
+            // spurious vblank from the driver. What is scheduled stays.
+            tracing::debug!(state = ?other, "vblank in unexpected redraw state");
+            surface.redraw_state = other;
+            return;
         }
     };
 
     if redraw_needed
-        || shell.is_animating()
+        || shell.is_animating_on(&surface.output)
         || surface.commit_timers_waiting
         || surface.vrr_gate.is_pending()
     {

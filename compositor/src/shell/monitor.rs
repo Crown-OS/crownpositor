@@ -9,7 +9,7 @@ use smithay::{
 use config::{OutputSetting, OutputTransform, Vrr};
 use crownos_config::schema::output_identity;
 
-use spacecontrol::animations::spring::SpringProfile;
+use spacecontrol::animations::spring::{Clock, SpringProfile};
 
 use super::workspace_scope::MAX_WORKSPACES;
 use crate::{
@@ -181,6 +181,8 @@ pub struct Monitor {
     control_glow: Option<ControlGlow>,
     /// How many agent workspace tiles Space Control shows after the previews.
     agent_tile_count: usize,
+    /// The presentation times this monitor's springs stepped to.
+    animation_clock: Clock,
 }
 
 impl Monitor {
@@ -216,6 +218,7 @@ impl Monitor {
             agent_view: None,
             control_glow: None,
             agent_tile_count: 0,
+            animation_clock: Clock::new(),
         };
         monitor.add_workspace();
         monitor
@@ -558,6 +561,12 @@ impl Monitor {
             .filter_map(move |(index, offset)| {
                 Some((workspaces.get(index)?, Point::from((offset * stride, 0.0))))
             })
+    }
+
+    /// The seconds from the presentation time this monitor's springs last
+    /// stepped to, to `target`.
+    pub fn tick_animation_clock(&mut self, target: Duration) -> f32 {
+        self.animation_clock.tick_to(target)
     }
 
     pub fn is_switching(&self) -> bool {
@@ -1002,6 +1011,7 @@ mod tests {
             agent_view: None,
             control_glow: None,
             agent_tile_count: 0,
+            animation_clock: Clock::new(),
         };
         for _ in 0..workspaces {
             monitor.workspaces.push(Workspace::new(

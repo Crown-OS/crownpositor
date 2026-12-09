@@ -20,6 +20,7 @@ pub mod head;
 pub mod head_names;
 pub mod lighting;
 pub mod present_watch;
+pub mod primary_gpu;
 pub mod props;
 pub mod reconfigure;
 pub mod renderer;
@@ -43,7 +44,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{ImportDma, multigpu::gbm::GbmGlesBackend},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
-        udev::{self, UdevBackend, UdevEvent},
+        udev::{UdevBackend, UdevEvent},
     },
     output::Output,
     reexports::{drm::Device as _, input::Libinput, rustix::fs::OFlags},
@@ -188,15 +189,9 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         GraphicsApi::EglGles3 => None,
     };
 
-    // The boot GPU. `primary_gpu` prefers the boot_vga device; a headless
-    // seat with zero GPUs is not something this backend can drive.
-    let primary_path = udev::primary_gpu(&seat_name)
+    // A seat with no GPU is not something this backend can drive.
+    let primary_path = primary_gpu::primary_gpu(&seat_name)
         .map_err(KmsError::Udev)?
-        .or_else(|| {
-            udev::all_gpus(&seat_name)
-                .ok()
-                .and_then(|mut gpus| (!gpus.is_empty()).then(|| gpus.remove(0)))
-        })
         .ok_or_else(|| KmsError::NoGpu {
             seat: seat_name.clone(),
         })?;
@@ -231,6 +226,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
             Err(err) => tracing::warn!(%err, device_id, "udev listed a non-DRM device"),
         }
     }
+    replace_primary_that_failed_to_open(state)?;
     if let Some(kms) = state.backend.kms() {
         kms.cold_plug = false;
         kms.rename_heads_that_are_off();
@@ -303,6 +299,10 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                             // The other VT scribbled over the planes; buffer
                             // ages are meaningless now, so force full redraws.
                             surface.compositor.reset_buffers();
+                            if let Err(err) = surface.compositor.reset_state() {
+                                tracing::warn!(%err, output = surface.output.name(), "failed to read the CRTC state again");
+                            }
+                            surface.forget_lost_flip();
                             surface.reset_tearing();
                             // A panel blanked before the switch stays blanked,
                             // but its CRTC was reset, so the state has to be
@@ -351,13 +351,52 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                 }
             }
             UdevEvent::Removed { device_id } => {
-                if let Ok(node) = DrmNode::from_dev_id(device_id) {
+                // Not `DrmNode::from_dev_id`: it reads sysfs, and the kernel
+                // can remove the device's sysfs entry before this event comes.
+                let node = state.backend.kms().and_then(|kms| {
+                    kms.devices
+                        .keys()
+                        .find(|node| node.dev_id() == device_id)
+                        .copied()
+                });
+                if let Some(node) = node {
                     device_removed(state, node);
                 }
             }
         })
         .map_err(|err| anyhow::anyhow!("failed to insert the udev source: {err}"))?;
 
+    Ok(())
+}
+
+/// Composites on another GPU that opened when the chosen one did not, so
+/// that a GPU without a working renderer does not stop the session.
+fn replace_primary_that_failed_to_open(state: &mut State) -> Result<(), KmsError> {
+    let Some(kms) = state.backend.kms() else {
+        return Ok(());
+    };
+    if kms.devices.contains_key(&kms.primary_node) {
+        return Ok(());
+    }
+    let Some(node) = kms.devices.keys().min_by_key(|node| node.dev_id()).copied() else {
+        return Err(KmsError::NoGpu {
+            seat: kms.session.seat(),
+        });
+    };
+    tracing::warn!(failed = %kms.primary_node, %node, "the chosen GPU did not open; compositing on another one");
+    kms.primary_node = node;
+    kms.primary_render_node = render_node_for(node);
+    renderer::attach_renderer(state, node)?;
+    if let Some(kms) = state.backend.kms() {
+        let driver = kms
+            .devices
+            .get(&node)
+            .and_then(|device| device.drm.get_driver().ok())
+            .map(|driver| driver.name().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let render_node = kms.primary_render_node;
+        compile_effect_shaders(kms, render_node, &driver);
+    }
     Ok(())
 }
 
@@ -640,7 +679,12 @@ fn bring_up_all(state: &mut State) {
         .collect();
     for (name, node, connector) in &waiting {
         if lit.contains(name) {
-            light_head(state, *node, *connector);
+            let lighting_on_this_gpu: Vec<connector::Handle> = waiting
+                .iter()
+                .filter(|(other, other_node, _)| other_node == node && lit.contains(other))
+                .map(|(.., other)| *other)
+                .collect();
+            light_head(state, *node, *connector, &lighting_on_this_gpu);
         } else {
             tracing::info!(output = name, "monitor stays off; the config disables it");
         }
@@ -687,7 +731,7 @@ pub fn enable_configured_head(
     node: DrmNode,
     connector: connector::Handle,
 ) -> anyhow::Result<()> {
-    light_head(state, node, connector);
+    light_head(state, node, connector, &[]);
 
     let enabled = state
         .backend
@@ -718,12 +762,18 @@ fn bring_up_head(state: &mut State, node: DrmNode, connector: connector::Handle)
         state.refresh_output_heads();
         return;
     }
-    light_head(state, node, connector);
+    light_head(state, node, connector, &[]);
 }
 
 /// Lights a head with the config's mode on a free CRTC, whatever the config
-/// says about whether it should be on.
-fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
+/// says about whether it should be on. `lighting` are the heads that light
+/// next, which the CRTC is chosen to leave room for.
+fn light_head(
+    state: &mut State,
+    node: DrmNode,
+    connector: connector::Handle,
+    lighting: &[connector::Handle],
+) {
     // Cloned out so the device borrow ends before `assign_crtc` needs its own.
     let head = state
         .backend
@@ -755,7 +805,7 @@ fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
 
     // Ask for a CRTC against the heads that are meant to be on, rather than
     // taking whatever the scanner reserved.
-    let Some(crtc) = assign_crtc(state, node, connector) else {
+    let Some(crtc) = assign_crtc(state, node, connector, lighting) else {
         tracing::warn!(
             output = head.name,
             "no CRTC is free for this monitor; it stays dark"
@@ -776,14 +826,17 @@ fn light_head(state: &mut State, node: DrmNode, connector: connector::Handle) {
 }
 
 /// A CRTC for `connector`, keeping every already-lit head on the one it has.
+/// It leaves room for the heads of `lighting` on this GPU when it can, so
+/// that one of them does not lose the only CRTC that can drive it.
 fn assign_crtc(
     state: &mut State,
     node: DrmNode,
     connector: connector::Handle,
+    lighting: &[connector::Handle],
 ) -> Option<crtc::Handle> {
     let device = state.backend.kms()?.devices.get(&node)?;
 
-    let mut wanted: Vec<connector::Handle> = device
+    let lit: Vec<connector::Handle> = device
         .heads
         .values()
         .filter(|head| head.state.is_enabled())
@@ -794,15 +847,23 @@ fn assign_crtc(
         .values()
         .filter_map(|head| head.state.crtc().map(|crtc| (head.connector, crtc)))
         .collect();
-    wanted.push(connector);
+    let next: Vec<connector::Handle> = lighting
+        .iter()
+        .filter(|other| **other != connector && device.heads.contains_key(other))
+        .filter(|other| !lit.contains(other))
+        .copied()
+        .collect();
 
-    match crtc_pool::assign(&device.drm, &wanted, &pinned, &device.leased_crtcs) {
-        Ok(assignment) => assignment.get(&connector).copied(),
-        Err(err) => {
-            tracing::debug!(%err, "CRTC assignment failed");
-            None
-        }
-    }
+    let with_room = [lit.as_slice(), &[connector], next.as_slice()].concat();
+    let alone = [lit.as_slice(), &[connector]].concat();
+    [with_room, alone]
+        .iter()
+        .find_map(|wanted| {
+            crtc_pool::assign(&device.drm, wanted, &pinned, &device.leased_crtcs)
+                .inspect_err(|err| tracing::debug!(%err, "CRTC assignment failed"))
+                .ok()
+        })
+        .and_then(|assignment| assignment.get(&connector).copied())
 }
 
 fn device_removed(state: &mut State, node: DrmNode) {
@@ -847,6 +908,17 @@ fn device_removed(state: &mut State, node: DrmNode) {
         kms.gpu_manager.as_mut().remove_node(&device.render_node);
     }
     handle.remove(device.drm_token);
+    let device_fd = device.drm.device_fd().device_fd();
+    drop(device);
+    // libseat keeps the device open until it is closed through the session.
+    match TryInto::<std::os::fd::OwnedFd>::try_into(device_fd) {
+        Ok(fd) => {
+            if let Err(err) = kms.session.close(fd) {
+                tracing::warn!(?err, %node, "failed to close the GPU through the session");
+            }
+        }
+        Err(_) => tracing::warn!(%node, "the GPU stays open: its file descriptor is still in use"),
+    }
     kms.rename_heads_that_are_off();
     tracing::info!(%node, "GPU removed");
     state.refresh_output_heads();

@@ -31,9 +31,10 @@ pub type Assignment = HashMap<connector::Handle, crtc::Handle>;
 
 /// Assigns a CRTC to every connector in `wanted`.
 ///
-/// `pinned` are connectors that already have a live surface; they keep their
-/// CRTC wherever the matching allows, because moving one costs a modeset that
-/// the user would see as a black flash on a monitor they did not touch.
+/// `pinned` are connectors that already have a live surface. They always keep
+/// their CRTC: the surface holds it, and nothing moves a live surface to
+/// another CRTC. A configuration that needs a pinned CRTC is refused, so a
+/// test never accepts what lighting the head then cannot do.
 ///
 /// `leased` CRTCs belong to a client driving its own display — a VR headset —
 /// and are not the compositor's to hand out.
@@ -96,12 +97,17 @@ impl CrtcTopology {
         let candidates: Vec<Vec<usize>> = wanted
             .iter()
             .map(|connector| {
-                self.possible
+                let possible: Vec<usize> = self
+                    .possible
                     .get(connector)
                     .into_iter()
                     .flatten()
                     .filter_map(|handle| crtc_index.get(handle).copied())
-                    .collect()
+                    .collect();
+                match pinned.get(connector).and_then(|crtc| crtc_index.get(crtc)) {
+                    Some(held) if possible.contains(held) => vec![*held],
+                    _ => possible,
+                }
             })
             .collect();
 
