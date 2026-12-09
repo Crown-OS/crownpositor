@@ -10,8 +10,8 @@ use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SER
 use config::{Config, Update, repeat_info};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
-    crownos_background_effects::Capability as CrownosEffectCapability,
     crownos_agent_cursor::RevokeReason as AgentRevokeReason,
+    crownos_background_effects::Capability as CrownosEffectCapability,
     crownos_context::{InteractionKind, RevokeReason},
 };
 
