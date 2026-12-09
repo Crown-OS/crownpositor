@@ -11,6 +11,7 @@ use crownos_config::schema::output_identity;
 
 use spacecontrol::animations::spring::SpringProfile;
 
+use super::workspace_scope::MAX_WORKSPACES;
 use crate::{
     color::output::OutputColor,
     layout::{Gaps, WorkspaceMode},
@@ -322,12 +323,14 @@ impl Monitor {
 
     /// The workspace at `index`, appending fresh ones until it exists. A
     /// workspace appended at index `k` takes `linked_modes[k]` when there is
-    /// one, so it matches the monitor it is linked to.
+    /// one, so it matches the monitor it is linked to. An index past
+    /// [`MAX_WORKSPACES`] gets the last workspace that fits.
     pub(super) fn ensure_workspace(
         &mut self,
         index: usize,
         linked_modes: &[WorkspaceMode],
     ) -> WorkspaceId {
+        let index = index.min(MAX_WORKSPACES - 1);
         while self.workspaces.len() <= index {
             let mode = linked_modes
                 .get(self.workspaces.len())
@@ -361,16 +364,28 @@ impl Monitor {
         self.workspaces.iter().map(Workspace::mode).collect()
     }
 
-    /// Appends a fresh workspace and returns its index.
-    pub(super) fn add_workspace(&mut self) -> usize {
-        let workspace = self.fresh_workspace();
-        self.workspaces.push(workspace);
-        self.workspaces.len() - 1
+    /// Whether another workspace fits under [`MAX_WORKSPACES`].
+    pub fn can_add_workspace(&self) -> bool {
+        self.workspaces.len() < MAX_WORKSPACES
     }
 
-    /// Puts a fresh workspace first. Every index moves up one, and the
-    /// viewport is the caller's to renumber.
+    /// Appends a fresh workspace and returns its index, or `None` at
+    /// [`MAX_WORKSPACES`].
+    pub(super) fn add_workspace(&mut self) -> Option<usize> {
+        if !self.can_add_workspace() {
+            return None;
+        }
+        let workspace = self.fresh_workspace();
+        self.workspaces.push(workspace);
+        Some(self.workspaces.len() - 1)
+    }
+
+    /// Puts a fresh workspace first, unless there are [`MAX_WORKSPACES`]. Every
+    /// index moves up one, and the viewport is the caller's to renumber.
     fn prepend_workspace(&mut self) {
+        if !self.can_add_workspace() {
+            return;
+        }
         let workspace = self.fresh_workspace();
         self.workspaces.insert(0, workspace);
         self.active += 1;
@@ -562,7 +577,9 @@ impl Monitor {
     /// there; the returned edge is where.
     pub(super) fn update_switch_gesture(&mut self, travelled: f64) -> Option<Edge> {
         let last = self.workspaces.len().saturating_sub(1);
-        let torn = self.switch.drag_to(travelled, last);
+        let torn = self
+            .switch
+            .drag_to(travelled, last, self.can_add_workspace());
         self.grow_at(torn);
         torn
     }
@@ -570,6 +587,7 @@ impl Monitor {
     /// Follows a swipe another monitor leads, tearing where it tore.
     pub(super) fn follow_switch_gesture(&mut self, travelled: f64, torn: Option<Edge>) {
         let last = self.workspaces.len().saturating_sub(1);
+        let torn = torn.filter(|_| self.can_add_workspace());
         self.switch.drag_torn(travelled, last, torn);
         self.grow_at(torn);
     }
@@ -1076,7 +1094,7 @@ mod tests {
     #[test]
     fn adding_appends_without_moving_the_viewport() {
         let mut monitor = monitor(2);
-        assert_eq!(monitor.add_workspace(), 2);
+        assert_eq!(monitor.add_workspace(), Some(2));
         assert_eq!(monitor.active_index(), 0);
         assert_eq!(monitor.workspaces().len(), 3);
     }
@@ -1115,6 +1133,68 @@ mod tests {
         assert_eq!(monitor.workspaces().len(), 3, "one per swipe");
         assert!(monitor.end_switch_gesture(0.0));
         assert_eq!(monitor.active_index(), 2);
+    }
+
+    #[test]
+    fn a_monitor_never_has_more_than_the_most_workspaces() {
+        let mut monitor = monitor(MAX_WORKSPACES - 1);
+        assert!(monitor.can_add_workspace());
+        assert_eq!(monitor.add_workspace(), Some(MAX_WORKSPACES - 1));
+        assert!(!monitor.can_add_workspace());
+        assert_eq!(monitor.add_workspace(), None);
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
+    }
+
+    #[test]
+    fn a_full_monitor_grows_no_workspace_at_either_end() {
+        let mut monitor = monitor(MAX_WORKSPACES);
+        let ids: Vec<_> = monitor.workspaces().iter().map(Workspace::id).collect();
+        monitor.grow_at(Some(Edge::Start));
+        monitor.grow_at(Some(Edge::End));
+        let now: Vec<_> = monitor.workspaces().iter().map(Workspace::id).collect();
+        assert_eq!(now, ids);
+        assert_eq!(monitor.active_index(), 0, "nothing was renumbered");
+    }
+
+    #[test]
+    fn a_swipe_past_the_end_of_a_full_monitor_stretches_instead_of_tearing() {
+        let mut monitor = monitor(MAX_WORKSPACES);
+        monitor.activate(MAX_WORKSPACES - 1);
+        settle(&mut monitor);
+        monitor.begin_switch_gesture();
+        assert_eq!(monitor.update_switch_gesture(-1.0), None);
+        assert_eq!(monitor.update_switch_gesture(-3.0), None);
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
+        assert!(
+            !monitor.end_switch_gesture(0.0),
+            "the swipe springs back to the last workspace"
+        );
+        assert_eq!(monitor.active_index(), MAX_WORKSPACES - 1);
+
+        monitor.activate(0);
+        settle(&mut monitor);
+        monitor.begin_switch_gesture();
+        assert_eq!(monitor.update_switch_gesture(1.0), None);
+        assert_eq!(monitor.update_switch_gesture(3.0), None);
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
+    }
+
+    #[test]
+    fn a_follower_ignores_a_tear_it_has_no_room_for() {
+        let mut monitor = monitor(MAX_WORKSPACES);
+        monitor.begin_switch_gesture();
+        monitor.follow_switch_gesture(3.0, Some(Edge::Start));
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
+    }
+
+    #[test]
+    fn asking_for_a_workspace_past_the_most_gives_the_last_one() {
+        let mut monitor = monitor(2);
+        let last = monitor.ensure_workspace(MAX_WORKSPACES + 20, &[]);
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
+        assert_eq!(monitor.workspaces()[MAX_WORKSPACES - 1].id(), last);
+        monitor.pad_to(MAX_WORKSPACES * 2, &[]);
+        assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
     }
 
     #[test]

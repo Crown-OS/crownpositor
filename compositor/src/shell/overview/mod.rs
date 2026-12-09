@@ -28,6 +28,12 @@ use crate::{
 use glide::Snapshot;
 use layout::{Fingerprint, Page};
 
+/// How much of the output's width at each end of the bar pulls it, while a window or
+/// a preview is carried there.
+const EDGE_SCROLL_ZONE: f64 = 0.1;
+/// How fast the bar scrolls with the pointer at the very edge, in logical pixels a second.
+const EDGE_SCROLL_SPEED: f64 = 1200.0;
+
 /// The overview on one output.
 #[derive(Debug)]
 pub struct SpaceControl {
@@ -40,8 +46,20 @@ pub struct SpaceControl {
     pages: Vec<Page>,
     active: usize,
     bar: Vec<Slot>,
-    /// The '+' tile after the last preview.
+    /// The '+' tile after the last preview; none once the monitor has as many
+    /// workspaces as it can.
     add: Option<Slot>,
+    /// How far the bar of previews is scrolled, and how far it can be. Past
+    /// [`scene::FIT_WORKSPACES`] workspaces the previews stop shrinking and the bar
+    /// scrolls instead.
+    bar_scroll: f64,
+    bar_furthest: f64,
+    /// How many workspace previews, agent tiles and whether a '+' tile the bar
+    /// was last laid out for.
+    bar_counts: (usize, usize, bool),
+    /// How hard a carried window or preview is pulled towards either end of the
+    /// bar, from -1 (leftwards, flat out) to 1; zero when it is not near an end.
+    edge_scroll: f64,
     /// One tile for each agent workspace, between the previews and the '+' tile.
     agent_slots: Vec<Slot>,
     /// Scratch for the solver, kept so a relayout allocates nothing.
@@ -84,6 +102,10 @@ impl SpaceControl {
             active: 0,
             bar: Vec::new(),
             add: None,
+            bar_scroll: 0.0,
+            bar_furthest: 0.0,
+            bar_counts: (0, 0, true),
+            edge_scroll: 0.0,
             agent_slots: Vec::new(),
             sizes: Vec::new(),
             canvas: Canvas::whole(Rectangle::default()),
@@ -309,6 +331,7 @@ impl SpaceControl {
     }
 
     pub fn close(&mut self) {
+        self.edge_scroll = 0.0;
         self.input.clear();
         self.aim_hover();
         self.overview.close();
@@ -327,6 +350,7 @@ impl SpaceControl {
             || !self.windows_hover.at_rest()
             || !self.workspaces_hover.at_rest()
             || !self.input.at_rest()
+            || self.edge_scroll != 0.0
             || !self.window_glides.at_rest()
             || !self.preview_glides.at_rest()
     }
@@ -342,6 +366,9 @@ impl SpaceControl {
     }
 
     pub fn step(&mut self, dt: f32) {
+        if self.edge_scroll != 0.0 {
+            self.scroll_bar(self.edge_scroll * EDGE_SCROLL_SPEED * f64::from(dt));
+        }
         self.overview.step(dt);
         self.windows_hover.step(dt);
         self.workspaces_hover.step(dt);
@@ -401,6 +428,7 @@ impl SpaceControl {
         let mut input = self.input;
         let changed = input.motion(at, self.grid(), self.view());
         self.input = input;
+        self.edge_scroll = self.edge_pull(at);
 
         if changed {
             self.aim_hover();
@@ -422,12 +450,77 @@ impl SpaceControl {
     /// relayout a model change brings glides from there rather than jumping.
     pub fn release(&mut self, at: Point<f64, Logical>) -> Release {
         self.flip = Some(self.snapshot());
+        self.edge_scroll = 0.0;
         let mut input = self.input;
         let release = input.release(at, self.view());
         self.input = input;
         self.making_room = None;
         self.aim_hover();
         release
+    }
+
+    /// Whether the bar of previews can be scrolled at all.
+    pub fn bar_scrolls(&self) -> bool {
+        self.bar_furthest > 0.0
+    }
+
+    /// How far the bar is scrolled.
+    #[cfg(test)]
+    fn bar_scroll(&self) -> f64 {
+        self.bar_scroll
+    }
+
+    /// Scrolls the bar of previews by `delta` logical pixels, rightwards to
+    /// reveal later workspaces. Returns whether it moved.
+    pub fn scroll_bar(&mut self, delta: f64) -> bool {
+        let target = (self.bar_scroll + delta).clamp(0.0, self.bar_furthest);
+        if target == self.bar_scroll {
+            return false;
+        }
+        self.bar_scroll = target;
+        self.lay_bar();
+        self.aim_hover();
+        true
+    }
+
+    /// Scrolls the bar for a wheel or touchpad over it at `at`. Returns whether
+    /// the pointer was over a bar that scrolls, which is whether it took the
+    /// scroll.
+    pub fn scroll_bar_at(&mut self, at: Point<f64, Logical>, delta: f64) -> bool {
+        if !self.is_open() || !self.bar_scrolls() || !self.over_bar(at) {
+            return false;
+        }
+        self.scroll_bar(delta);
+        true
+    }
+
+    /// Whether `at` is in the band the bar of previews occupies.
+    fn over_bar(&self, at: Point<f64, Logical>) -> bool {
+        let gap =
+            f64::from(self.canvas.output.size.w.min(self.canvas.output.size.h)) * self.metrics.gap;
+        self.bar
+            .first()
+            .is_some_and(|slot| at.y >= slot.thumb.loc.y - gap)
+    }
+
+    /// How hard a pointer at `at` pulls the bar, while something is carried over
+    /// it: nothing unless the bar scrolls and the pointer is down in the bar's
+    /// band and within [`EDGE_SCROLL_ZONE`] of its left or right end.
+    fn edge_pull(&self, at: Point<f64, Logical>) -> f64 {
+        if !self.input.is_pressed() || !self.bar_scrolls() || !self.over_bar(at) {
+            return 0.0;
+        }
+        let usable = self.canvas.usable;
+        let zone = f64::from(usable.size.w) * EDGE_SCROLL_ZONE;
+        let from_left = at.x - f64::from(usable.loc.x);
+        let from_right = f64::from(usable.loc.x + usable.size.w) - at.x;
+        if from_left < zone {
+            -((zone - from_left) / zone).min(1.0)
+        } else if from_right < zone {
+            ((zone - from_right) / zone).min(1.0)
+        } else {
+            0.0
+        }
     }
 
     /// Points the hover springs at whatever the pointer is over now.
@@ -643,5 +736,95 @@ mod tests {
             space.step(1.0 / 60.0);
         }
         assert_eq!(space.grid_rect(0, 0), Some(cell));
+    }
+
+    /// An overview whose bar holds `workspaces` previews and, when `can_add`, the '+' tile,
+    /// laid out the way a monitor with that many workspaces would be.
+    fn barred(workspaces: usize, can_add: bool) -> SpaceControl {
+        let mut space = laid_out(2, workspaces);
+        space.overview.open();
+        space.bar_counts = (workspaces, 0, can_add);
+        space.lay_bar();
+        space
+    }
+
+    #[test]
+    fn up_to_eight_workspaces_do_not_scroll() {
+        let mut space = barred(8, true);
+        assert!(!space.bar_scrolls());
+        assert!(!space.scroll_bar(100.0));
+        assert_eq!(space.bar_scroll(), 0.0);
+        assert!(space.add_tile().is_some());
+    }
+
+    #[test]
+    fn from_nine_workspaces_the_previews_keep_their_size_and_the_bar_scrolls() {
+        let eight = barred(8, true).bar()[0].thumb.size;
+        let mut space = barred(12, true);
+        assert_eq!(space.bar()[0].thumb.size, eight);
+        assert!(space.bar_scrolls());
+        let before = space.bar()[0].thumb.loc.x;
+        assert!(space.scroll_bar(120.0));
+        assert_eq!(space.bar()[0].thumb.loc.x, before - 120.0);
+        assert!(space.scroll_bar(-500.0), "back to the start");
+        assert_eq!(space.bar_scroll(), 0.0);
+        assert!(!space.scroll_bar(-5.0), "not past the start");
+        assert!(space.scroll_bar(1.0e6), "to the end");
+        assert!(!space.scroll_bar(5.0), "not past the end");
+    }
+
+    #[test]
+    fn the_add_tile_is_gone_at_the_most_workspaces() {
+        let space = barred(16, false);
+        assert!(space.add_tile().is_none());
+        assert_eq!(space.bar().len(), 16);
+        assert!(space.bar_scrolls());
+    }
+
+    #[test]
+    fn a_wheel_over_the_bar_scrolls_it_and_one_over_the_grid_does_not() {
+        let mut space = barred(16, true);
+        let band = space.bar()[0].thumb.loc.y + 5.0;
+        assert!(space.scroll_bar_at((960.0, band).into(), 80.0));
+        assert_eq!(space.bar_scroll(), 80.0);
+        assert!(!space.scroll_bar_at((960.0, 200.0).into(), 80.0));
+        assert_eq!(space.bar_scroll(), 80.0);
+        let mut fits = barred(3, true);
+        let band = fits.bar()[0].thumb.loc.y + 5.0;
+        assert!(!fits.scroll_bar_at((960.0, band).into(), 80.0));
+    }
+
+    #[test]
+    fn a_carried_window_near_the_end_of_the_bar_scrolls_it_while_it_stays_there() {
+        let mut space = barred(16, true);
+        let band = space.bar()[0].thumb.loc.y + 5.0;
+        let cell = space.grid()[0];
+        space.press(cell.loc + Point::<f64, Logical>::from((5.0, 5.0)));
+        space.motion((cell.loc.x + 40.0, cell.loc.y + 40.0).into());
+        space.motion((1915.0, band).into());
+        assert!(space.edge_scroll > 0.0);
+        assert!(space.is_active(), "frames keep coming while it is pulled");
+        space.step(0.1);
+        let once = space.bar_scroll();
+        assert!(once > 0.0);
+        space.step(0.1);
+        assert!(
+            space.bar_scroll() > once,
+            "and it keeps going with no motion"
+        );
+        space.motion((960.0, band).into());
+        assert_eq!(space.edge_scroll, 0.0, "away from the end it stops");
+        space.motion((5.0, band).into());
+        assert!(space.edge_scroll < 0.0, "the other end pulls the other way");
+        space.release((5.0, band).into());
+        assert_eq!(space.edge_scroll, 0.0);
+    }
+
+    #[test]
+    fn nothing_pulls_the_bar_without_a_press() {
+        let mut space = barred(16, true);
+        let band = space.bar()[0].thumb.loc.y + 5.0;
+        space.motion((1915.0, band).into());
+        assert_eq!(space.edge_scroll, 0.0);
     }
 }

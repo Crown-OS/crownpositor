@@ -70,6 +70,32 @@ impl Desk {
 }
 
 #[test]
+fn no_path_creates_more_than_the_most_workspaces() -> anyhow::Result<()> {
+    use crate::shell::workspace_scope::MAX_WORKSPACES;
+
+    let mut desk = desk(WorkspaceScope::Shared)?;
+    let focused = desk.focused()?;
+
+    for expected in 1..MAX_WORKSPACES {
+        assert_eq!(desk.fixture.shell.create_workspace(focused), Some(expected));
+    }
+    assert_eq!(desk.fixture.shell.create_workspace(focused), None);
+    assert!(desk.fixture.shell.ensure_workspace(focused, 40).is_some());
+    desk.refresh();
+
+    assert_eq!(
+        desk.shape()?,
+        [
+            (MAX_WORKSPACES, 0),
+            (MAX_WORKSPACES, 0),
+            (MAX_WORKSPACES, 0),
+            (1, 0)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_shared_switch_moves_every_shown_monitor_and_leaves_the_hidden_one() -> anyhow::Result<()> {
     let mut desk = desk(WorkspaceScope::Shared)?;
     let focused = desk.focused()?;

@@ -52,8 +52,8 @@ mod tests {
     #[test]
     fn a_rule_workspace_is_zero_based_and_bounded() {
         assert_eq!(rule_workspace_index(0), Some(0));
-        assert_eq!(rule_workspace_index(31), Some(31));
-        assert_eq!(rule_workspace_index(32), None);
+        assert_eq!(rule_workspace_index(15), Some(15));
+        assert_eq!(rule_workspace_index(16), None);
         assert_eq!(rule_workspace_index(u16::MAX), None);
     }
 }

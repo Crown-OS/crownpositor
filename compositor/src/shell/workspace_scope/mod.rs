@@ -16,9 +16,10 @@ use crate::{
     utils::id::{OutputId, WindowId, WorkspaceId},
 };
 
-/// The most workspaces a launch variable or a window rule may ask for. Past
-/// this a number is a typo, not a workspace anyone means to create.
-pub const MAX_WORKSPACES: usize = 32;
+/// The most workspaces a monitor can have. Every way of making one stops here:
+/// SpaceControl's `+` tile, a swipe past either end, a launch variable, a window
+/// rule and a window moved past the last workspace.
+pub const MAX_WORKSPACES: usize = 16;
 
 /// The monitors a change on `from` acts on. A hidden monitor is never
 /// linked: it keeps its own workspaces in either scope.
@@ -119,10 +120,12 @@ impl Shell {
 
     /// Appends a workspace to `output` and the monitors linked to it, and
     /// returns its index on `output`.
+    /// `None` when the monitor already has [`MAX_WORKSPACES`].
     pub fn create_workspace(&mut self, output: OutputId) -> Option<usize> {
         self.each_linked_monitor(output, Monitor::add_workspace)
             .first()
             .copied()
+            .flatten()
     }
 
     /// The workspace at `index` on `output`, appending empty ones to it and
