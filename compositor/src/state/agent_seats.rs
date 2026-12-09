@@ -137,6 +137,8 @@ impl State {
         };
         let mut agent = self.agent_seats.seats.remove(index);
         let focus = agent.driven.focus;
+        // Requests dispatched before this frame may have moved the focused window away.
+        self.confine_driven_focus(&mut agent.driven, Some(confinement.output));
         self.drive_seat(&mut agent.driven, frame, confinement);
         if let Some(overlay) = self.input.cursor.agents.get_mut(index) {
             overlay.position = agent.driven.position;
@@ -169,6 +171,7 @@ impl State {
         let mut agent = self.agent_seats.seats.remove(index);
         if let Some(keyboard) = agent.driven.seat.get_keyboard() {
             let focus = agent.driven.focus;
+            self.confine_driven_focus(&mut agent.driven, Some(confinement.output));
             let serial = SERIAL_COUNTER.next_serial();
             self.focus_driven_seat(&mut agent.driven, &keyboard, id, serial, confinement);
             if agent.driven.focus != focus {
@@ -227,6 +230,29 @@ impl State {
         for cursor in &cursors {
             self.destroy_agent_seat(cursor);
         }
+    }
+
+    /// Takes each driven seat's focus off a window that left the seat's output or closed,
+    /// once the requests and events of a dispatch are all in.
+    pub fn reconcile_driven_seats(&mut self) {
+        for index in 0..self.agent_seats.seats.len() {
+            let seat = &self.agent_seats.seats[index];
+            let output = self
+                .agent_confinement(seat.output)
+                .map(|confinement| confinement.output);
+            let escaped = self.driven_focus_escaped(&seat.driven, output);
+            if !escaped.any() {
+                continue;
+            }
+            let mut agent = self.agent_seats.seats.remove(index);
+            let focus = agent.driven.focus;
+            self.drop_escaped_driven_focus(&mut agent.driven, escaped);
+            if agent.driven.focus != focus {
+                self.announce_agent_focus(&agent);
+            }
+            self.agent_seats.seats.insert(index, agent);
+        }
+        self.reconcile_guest_seats();
     }
 
     /// A locked session has no agents at work in it.

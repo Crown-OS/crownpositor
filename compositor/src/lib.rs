@@ -75,6 +75,9 @@ pub fn run() -> anyhow::Result<Exit> {
             state.refresh_output_info();
             state.apply_software_dim();
             state.refresh_preferred_descriptions();
+            // Windows that moved or closed during dispatch, by any request or event.
+            state.reconcile_driven_seats();
+            state.reconcile_agent_workspaces();
             state.sync_window_directory();
             state.refresh_virtual_output_titles();
             // Frames queued during dispatch render here, after the burst of

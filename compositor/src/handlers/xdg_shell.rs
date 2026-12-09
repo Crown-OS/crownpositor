@@ -322,6 +322,21 @@ impl State {
             .requested_output
             .filter(|_| picks_its_monitor)
             .and_then(|output| self.shell.active_location_on(output));
+        // A new program sent to an agent workspace that is gone, or that cannot be found now,
+        // maps nowhere, even when a drag would carry it, so a stopped agent cannot open windows
+        // on the user's monitor. A program that the user kept from that agent already has a
+        // window, and its next windows map as usual.
+        if let Some(LaunchTarget::Agent(number)) = target
+            && self.agent_workspace_location(number).is_none()
+            && !self.shell.client_has_other_window(surface)
+        {
+            tracing::warn!(
+                number,
+                "a window for a missing agent workspace is not mapped"
+            );
+            toplevel.send_close();
+            return None;
+        }
         let location = placeholder
             .and_then(|placeholder| self.shell.location(placeholder))
             .or(fullscreen_on)
@@ -333,11 +348,14 @@ impl State {
             })
             .or_else(|| self.shell.rule_location(&rules))
             .or_else(|| self.shell.default_location())?;
-        let area = self
+        let Some(area) = self
             .shell
             .workspace(location)
             .map(|workspace| workspace.area())
-            .unwrap_or_default();
+        else {
+            tracing::warn!(?location, "a window has no workspace to map on");
+            return None;
+        };
 
         // Structural heuristics apply only where the config is silent, so a rule
         // can always force a dialog back into the tiling.
@@ -440,8 +458,14 @@ impl State {
             None => Some(tile),
         };
         if let Some(tile) = unplaced {
-            self.shell.insert_tile(tile, location);
+            if !self.shell.insert_tile(tile, location) {
+                tracing::warn!(%id, ?location, "a window could not be mapped");
+                return None;
+            }
             self.grow_if_launched(id);
+        }
+        if let Some(LaunchTarget::Agent(number)) = target {
+            self.track_agent_window(number, id);
         }
 
         self.shell.focus_mapped(id, rules.focus);

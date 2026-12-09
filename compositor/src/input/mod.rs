@@ -90,8 +90,13 @@ impl State {
             | InputEvent::GestureHoldBegin { .. }
             | InputEvent::GestureHoldEnd { .. }
                 if self.mode_owns_input() => {}
-            // A watched agent workspace is a picture with one button on it.
+            // A watched agent workspace is a picture with one button on it: no scroll or
+            // gesture begins or goes on under it. An end still goes out, cancelled, for a
+            // client a grab kept the focus on; smithay sends none to one that saw no begin.
             InputEvent::PointerAxis { .. }
+            | InputEvent::GesturePinchBegin { .. }
+            | InputEvent::GesturePinchUpdate { .. }
+            | InputEvent::GestureHoldBegin { .. }
                 if self.pointer_over_agent_view(self.input.pointer_location) => {}
             InputEvent::Keyboard { event, .. } => self.on_keyboard_key::<I>(event),
             // Relative motion is what libinput produces; without this arm a DRM
