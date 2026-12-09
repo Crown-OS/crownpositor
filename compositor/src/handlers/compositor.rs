@@ -50,6 +50,15 @@ impl CompositorHandler for State {
         self.keep_last_frame(surface);
 
         on_commit_buffer_handler::<Self>(surface);
+        if let Some(icon) = self
+            .input
+            .cursor
+            .drag_icon
+            .as_mut()
+            .filter(|icon| &icon.surface == surface)
+        {
+            icon.take_offset();
+        }
 
         if !is_sync_subsurface(surface)
             && let Some(window) = self.shell.window_for_surface(&root_surface(surface))

@@ -1,12 +1,12 @@
 //! The picture a client's drag carries under the pointer, drawn by the
-//! compositor so it follows the pointer over every surface. The grabbing hand
-//! holds it by the middle of its top edge.
+//! compositor so it follows the pointer over every surface. The pointer holds
+//! it at the point the client grabbed it.
 
 use smithay::{
     backend::renderer::{ImportAll, Renderer, element::Kind},
-    desktop::utils::bbox_from_surface_tree,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Scale},
+    wayland::compositor::{SurfaceAttributes, with_states},
 };
 
 use crate::rendering::{
@@ -14,27 +14,40 @@ use crate::rendering::{
     surface_tree::{SurfaceElement, surface_elements},
 };
 
-/// How far below its top edge the hand grips the icon.
-const GRIP_DEPTH: f64 = 6.0;
-
-/// A drag's icon surface. Where the client asked it to sit is ignored: it
-/// always hangs from the hand.
+/// A drag's icon surface. Its origin tracks the pointer; the client holds the
+/// icon at the grab point with its buffer offset (`wl_surface.offset`).
 pub struct DragIcon {
     pub surface: WlSurface,
+    /// The sum of the offsets the client committed: each one moves the icon
+    /// from where the previous commit left it.
+    offset: Point<i32, Logical>,
 }
 
 impl DragIcon {
     pub fn new(surface: WlSurface) -> Self {
-        Self { surface }
+        let mut icon = Self {
+            surface,
+            offset: Point::default(),
+        };
+        icon.take_offset();
+        icon
     }
 
-    /// Where the icon's origin sits from the pointer's hot point, held by the
-    /// middle of its top edge.
-    fn origin(&self) -> Point<f64, Logical> {
-        let bounds = bbox_from_surface_tree(&self.surface, (0, 0)).to_f64();
-        let depth = GRIP_DEPTH.min(bounds.size.h / 2.0);
-        let grip = bounds.loc + Point::from((bounds.size.w / 2.0, depth));
-        Point::default() - grip
+    /// Adds the offset of the commit that just landed. Called on every commit
+    /// of the icon surface: an offset counts once, from the commit that sent
+    /// it.
+    pub fn take_offset(&mut self) {
+        let delta = with_states(&self.surface, |states| {
+            states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .buffer_delta
+                .take()
+        });
+        if let Some(delta) = delta {
+            self.offset += delta;
+        }
     }
 }
 
@@ -54,7 +67,7 @@ impl Cursor {
         let Some(icon) = &self.drag_icon else {
             return;
         };
-        let location = (local + icon.origin()).to_physical_precise_round(scale);
+        let location = (local + icon.offset.to_f64()).to_physical_precise_round(scale);
         let surfaces = surface_elements(
             renderer,
             &icon.surface,
