@@ -579,7 +579,7 @@ impl Monitor {
         let last = self.workspaces.len().saturating_sub(1);
         let torn = self
             .switch
-            .drag_to_within(travelled, last, self.can_add_workspace());
+            .drag_to(travelled, last, self.can_add_workspace());
         self.grow_at(torn);
         torn
     }
@@ -1165,7 +1165,10 @@ mod tests {
         assert_eq!(monitor.update_switch_gesture(-1.0), None);
         assert_eq!(monitor.update_switch_gesture(-3.0), None);
         assert_eq!(monitor.workspaces().len(), MAX_WORKSPACES);
-        assert!(monitor.end_switch_gesture(0.0));
+        assert!(
+            !monitor.end_switch_gesture(0.0),
+            "the swipe springs back to the last workspace"
+        );
         assert_eq!(monitor.active_index(), MAX_WORKSPACES - 1);
 
         monitor.activate(0);

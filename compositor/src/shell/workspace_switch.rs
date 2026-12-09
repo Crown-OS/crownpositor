@@ -149,14 +149,10 @@ impl WorkspaceSwitch {
     /// Pulled hard enough past either end, the band tears: the viewport is
     /// already aimed at a workspace one beyond that end, and the returned edge
     /// is where the caller owes it. Tearing the start renumbers every
-    /// workspace up by one, so the switch shifts itself to match.
-    pub fn drag_to(&mut self, travelled: f64, last: usize) -> Option<Edge> {
-        self.drag_to_within(travelled, last, true)
-    }
-
-    /// [`Self::drag_to`] that only tears when `may_tear`; with no room for another
-    /// workspace the band stretches and springs back instead.
-    pub fn drag_to_within(&mut self, travelled: f64, last: usize, may_tear: bool) -> Option<Edge> {
+    /// workspace up by one, so the switch shifts itself to match. It tears
+    /// only when `may_tear`: with no room for another workspace the band
+    /// stretches and springs back instead.
+    pub fn drag_to(&mut self, travelled: f64, last: usize, may_tear: bool) -> Option<Edge> {
         let drag = self.drag?;
         let torn =
             Edge::torn(drag.origin - travelled, last as f64).filter(|_| !drag.torn && may_tear);
@@ -298,7 +294,7 @@ mod tests {
         switch.begin();
 
         // Fingers to the left pull the next workspace in.
-        switch.drag_to(-0.4, 3);
+        switch.drag_to(-0.4, 3, true);
         follow(&mut switch, 60);
         assert!(
             (switch.position() - 1.4).abs() < 0.01,
@@ -307,7 +303,7 @@ mod tests {
         );
 
         // And to the right, the previous one.
-        switch.drag_to(0.4, 3);
+        switch.drag_to(0.4, 3, true);
         follow(&mut switch, 60);
         assert!(
             (switch.position() - 0.6).abs() < 0.01,
@@ -320,7 +316,7 @@ mod tests {
     fn the_viewport_smooths_the_fingers_rather_than_copying_them() {
         let mut switch = WorkspaceSwitch::new(1);
         switch.begin();
-        switch.drag_to(-0.4, 3);
+        switch.drag_to(-0.4, 3, true);
 
         // The pin moved a full 0.4 pages; the viewport eases after it instead
         // of teleporting.
@@ -333,7 +329,7 @@ mod tests {
     fn a_half_page_drag_with_no_speed_commits() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(-0.6, 3);
+        switch.drag_to(-0.6, 3, true);
         assert_eq!(switch.release(0.0, 3), 1);
         settle(&mut switch);
         assert_eq!(switch.position(), 1.0);
@@ -343,7 +339,7 @@ mod tests {
     fn a_short_drag_with_no_speed_snaps_back() {
         let mut switch = WorkspaceSwitch::new(2);
         switch.begin();
-        switch.drag_to(-0.2, 3);
+        switch.drag_to(-0.2, 3, true);
         assert_eq!(switch.release(0.0, 3), 2);
         settle(&mut switch);
         assert_eq!(switch.position(), 2.0);
@@ -356,7 +352,7 @@ mod tests {
         // second is about as fast as a touchpad flick gets.
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(-0.15, 3);
+        switch.drag_to(-0.15, 3, true);
         assert_eq!(switch.release(-1.0, 3), 1);
     }
 
@@ -364,7 +360,7 @@ mod tests {
     fn a_gentle_nudge_is_not_a_flick() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(-0.15, 3);
+        switch.drag_to(-0.15, 3, true);
         assert_eq!(
             switch.release(-0.3, 3),
             0,
@@ -376,7 +372,7 @@ mod tests {
     fn a_flick_back_the_way_it_came_returns_home() {
         let mut switch = WorkspaceSwitch::new(1);
         switch.begin();
-        switch.drag_to(-0.7, 3);
+        switch.drag_to(-0.7, 3, true);
         // Dragged most of the way, then thrown back.
         assert_eq!(switch.release(1.5, 3), 1);
     }
@@ -385,7 +381,7 @@ mod tests {
     fn one_swipe_never_crosses_more_than_one_workspace() {
         let mut switch = WorkspaceSwitch::new(2);
         switch.begin();
-        switch.drag_to(-0.9, 9);
+        switch.drag_to(-0.9, 9, true);
         assert_eq!(
             switch.release(-40.0, 9),
             3,
@@ -405,7 +401,7 @@ mod tests {
         let mut during = 0.0;
         for _ in 0..30 {
             travelled -= 1.8 * dt as f64;
-            switch.drag_to(travelled, 3);
+            switch.drag_to(travelled, 3, true);
             let before = switch.position();
             switch.step(dt);
             during = (switch.position() - before) / dt as f64;
@@ -427,7 +423,7 @@ mod tests {
     fn the_ends_resist_instead_of_stopping_dead() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(0.2, 3);
+        switch.drag_to(0.2, 3, true);
         follow(&mut switch, 60);
 
         let position = switch.position();
@@ -438,7 +434,7 @@ mod tests {
         );
 
         // Pulling two and a half times as hard does not get twice as far.
-        switch.drag_to(TEAR - 0.1, 3);
+        switch.drag_to(TEAR - 0.1, 3, true);
         follow(&mut switch, 60);
         assert!(switch.position() > position * 2.0, "{}", switch.position());
     }
@@ -447,7 +443,7 @@ mod tests {
     fn a_swipe_off_the_end_snaps_back() {
         let mut switch = WorkspaceSwitch::new(3);
         switch.begin();
-        switch.drag_to(-0.5, 3);
+        switch.drag_to(-0.5, 3, true);
         assert_eq!(switch.release(-8.0, 3), 3);
         settle(&mut switch);
         assert_eq!(switch.position(), 3.0);
@@ -457,7 +453,7 @@ mod tests {
     fn cancelling_returns_to_the_workspace_the_model_still_thinks_is_active() {
         let mut switch = WorkspaceSwitch::new(1);
         switch.begin();
-        switch.drag_to(-0.8, 3);
+        switch.drag_to(-0.8, 3, true);
         switch.cancel(1);
 
         assert!(!switch.is_dragging());
@@ -469,7 +465,7 @@ mod tests {
     fn only_the_two_workspaces_on_screen_are_visible() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(-1.5, 4);
+        switch.drag_to(-1.5, 4, true);
         follow(&mut switch, 60);
 
         let visible: Vec<_> = switch.visible(5).collect();
@@ -491,7 +487,7 @@ mod tests {
     fn rubber_banding_past_the_first_workspace_shows_no_phantom_page() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(0.5, 3);
+        switch.drag_to(0.5, 3, true);
         follow(&mut switch, 30);
         // Position is negative, but there is nothing to the left of zero.
         assert!(switch.position() < 0.0);
@@ -509,7 +505,7 @@ mod tests {
 
         let caught = switch.position();
         switch.begin();
-        switch.drag_to(0.0, 3);
+        switch.drag_to(0.0, 3, true);
         assert!((switch.position() - caught).abs() < 1e-6);
     }
 
@@ -523,7 +519,7 @@ mod tests {
         assert!(!switch.is_active());
 
         switch.begin();
-        switch.drag_to(-0.6, 3);
+        switch.drag_to(-0.6, 3, true);
         assert_eq!(switch.release(-5.0, 3), 3, "one page on from workspace 2");
         assert_eq!(switch.position(), 3.0, "no frames to animate over");
     }
@@ -543,8 +539,8 @@ mod tests {
     fn pulling_hard_past_the_last_workspace_tears_a_new_one() {
         let mut switch = WorkspaceSwitch::new(3);
         switch.begin();
-        assert_eq!(switch.drag_to(-(TEAR - 0.05), 3), None);
-        assert_eq!(switch.drag_to(-(TEAR + 0.1), 3), Some(Edge::End));
+        assert_eq!(switch.drag_to(-(TEAR - 0.05), 3, true), None);
+        assert_eq!(switch.drag_to(-(TEAR + 0.1), 3, true), Some(Edge::End));
 
         // The band is gone: the viewport is free to follow onto the new page.
         follow(&mut switch, 60);
@@ -556,11 +552,11 @@ mod tests {
     fn tearing_the_start_renumbers_without_moving_anything() {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
-        switch.drag_to(0.3, 3);
+        switch.drag_to(0.3, 3, true);
         follow(&mut switch, 60);
         let banded = switch.position();
 
-        assert_eq!(switch.drag_to(TEAR + 0.1, 3), Some(Edge::Start));
+        assert_eq!(switch.drag_to(TEAR + 0.1, 3, true), Some(Edge::Start));
         // The old first workspace is index 1 now, and the viewport with it.
         assert!(
             (switch.position() - (banded + 1.0)).abs() < 1e-6,
@@ -577,8 +573,8 @@ mod tests {
     fn one_swipe_tears_at_most_one_workspace() {
         let mut switch = WorkspaceSwitch::new(3);
         switch.begin();
-        assert_eq!(switch.drag_to(-1.0, 3), Some(Edge::End));
-        assert_eq!(switch.drag_to(-3.0, 4), None);
+        assert_eq!(switch.drag_to(-1.0, 3, true), Some(Edge::End));
+        assert_eq!(switch.drag_to(-3.0, 4, true), None);
         follow(&mut switch, 60);
         assert!(
             switch.position() < 4.0 + BAND.limit,
@@ -592,7 +588,7 @@ mod tests {
         let mut switch = WorkspaceSwitch::new(0);
         switch.set_profile(None);
         switch.begin();
-        assert_eq!(switch.drag_to(1.0, 2), Some(Edge::Start));
+        assert_eq!(switch.drag_to(1.0, 2, true), Some(Edge::Start));
         assert_eq!(switch.position(), 0.0);
     }
 
@@ -600,7 +596,7 @@ mod tests {
     fn a_dragged_switch_keeps_asking_for_frames_even_while_still() {
         let mut switch = WorkspaceSwitch::new(1);
         switch.begin();
-        switch.drag_to(0.0, 3);
+        switch.drag_to(0.0, 3, true);
         assert!(
             switch.is_active(),
             "fingers down means the viewport is live, however still they are"

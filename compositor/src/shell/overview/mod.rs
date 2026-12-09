@@ -465,7 +465,8 @@ impl SpaceControl {
     }
 
     /// How far the bar is scrolled.
-    pub fn bar_scroll(&self) -> f64 {
+    #[cfg(test)]
+    fn bar_scroll(&self) -> f64 {
         self.bar_scroll
     }
 
@@ -495,8 +496,8 @@ impl SpaceControl {
 
     /// Whether `at` is in the band the bar of previews occupies.
     fn over_bar(&self, at: Point<f64, Logical>) -> bool {
-        let gap = f64::from(self.canvas.output.size.w.min(self.canvas.output.size.h))
-            * f64::from(self.metrics.gap);
+        let gap =
+            f64::from(self.canvas.output.size.w.min(self.canvas.output.size.h)) * self.metrics.gap;
         self.bar
             .first()
             .is_some_and(|slot| at.y >= slot.thumb.loc.y - gap)
