@@ -8,11 +8,12 @@
 
 use std::{fs, path::Path, path::PathBuf};
 
-use smithay::{
-    reexports::wayland_server::Resource, wayland::seat::WaylandFocus,
-};
+use smithay::{reexports::wayland_server::Resource, wayland::seat::WaylandFocus};
 
-use crate::{handlers::seat::KeyboardFocusTarget, state::State};
+use crate::{
+    handlers::seat::KeyboardFocusTarget,
+    state::{BackendState, State},
+};
 
 /// The capacity file the kernel's dmem controller exposes at the cgroup
 /// root.
@@ -64,26 +65,27 @@ impl Dmem {
         if let Some(previous) = self.boosted.take() {
             self.write_low(&previous, false);
         }
-        if let Some(current) = &cgroup {
-            self.write_low(current, true);
-            tracing::info!(?current, "the focused app's device memory is protected");
+        self.boosted = cgroup.filter(|current| self.write_low(current, true));
+        if let Some(current) = &self.boosted {
+            tracing::debug!(?current, "the focused app's device memory is protected");
         }
-        self.boosted = cgroup;
     }
 
     /// Writes every device's capacity to `cgroup`'s `dmem.low`, or zeroes
     /// them back, one write per device the way the kernel takes it. A
     /// cgroup the dmem controller does not reach refuses the write, and
-    /// that is fine: there is nothing to protect there.
-    fn write_low(&self, cgroup: &Path, boost: bool) {
+    /// that is fine: there is nothing to protect there. Returns whether
+    /// every write stuck.
+    fn write_low(&self, cgroup: &Path, boost: bool) -> bool {
         let file = cgroup.join("dmem.low");
-        for (device, capacity) in &self.capacity {
+        self.capacity.iter().all(|(device, capacity)| {
             let value = if boost { *capacity } else { 0 };
-            if let Err(error) = fs::write(&file, format!("{device} {value}")) {
-                tracing::debug!(?cgroup, %error, "the dmem boost did not stick");
-                return;
-            }
-        }
+            fs::write(&file, format!("{device} {value}"))
+                .inspect_err(|error| {
+                    tracing::debug!(?cgroup, %error, "the dmem boost did not stick");
+                })
+                .is_ok()
+        })
     }
 }
 
@@ -91,6 +93,11 @@ impl State {
     /// Moves the device-memory boost along with the keyboard focus. Called
     /// from `update_keyboard_focus` with each new focus.
     pub(crate) fn boost_focused(&mut self, target: Option<&KeyboardFocusTarget>) {
+        // A nested compositor shares the host's apps and cgroups, and the
+        // host decides their boost.
+        if !matches!(self.backend, BackendState::Kms(_)) {
+            return;
+        }
         let pid = match target {
             Some(KeyboardFocusTarget::Window(window)) => window
                 .wl_surface()
@@ -117,9 +124,7 @@ fn cgroup_of(pid: i32, root: &Path) -> Option<PathBuf> {
 
 /// The path on the `0::` unified hierarchy line of a `/proc/*/cgroup`.
 fn cgroup_path_of(contents: &str) -> Option<&str> {
-    contents
-        .lines()
-        .find_map(|line| line.strip_prefix("0::"))
+    contents.lines().find_map(|line| line.strip_prefix("0::"))
 }
 
 /// The `<device> <bytes>` pairs of a `dmem.capacity` file.
@@ -157,7 +162,9 @@ mod tests {
     #[test]
     fn the_cgroup_comes_from_the_unified_hierarchy_line() {
         assert_eq!(
-            cgroup_path_of("1:name=systemd:/init\n0::/user.slice/user-1000.slice/app.slice/app-crownos-files-1234-0.scope\n"),
+            cgroup_path_of(
+                "1:name=systemd:/init\n0::/user.slice/user-1000.slice/app.slice/app-crownos-files-1234-0.scope\n"
+            ),
             Some("/user.slice/user-1000.slice/app.slice/app-crownos-files-1234-0.scope"),
         );
         assert_eq!(cgroup_path_of("1:name=systemd:/init\n"), None);
