@@ -122,3 +122,6 @@ name = "consent_dialog_probe"
 
 [[example]]
 name = "agent_workspace_probe"
+
+[[example]]
+name = "hidden_toplevel_probe"
