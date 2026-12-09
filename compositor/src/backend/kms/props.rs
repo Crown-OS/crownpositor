@@ -20,7 +20,7 @@ use crate::utils::edid::{self, EdidInfo};
 /// The type comes back owned rather than as a `Value`, because
 /// `ValueType::convert_value` borrows from it for enum properties — so the
 /// caller has to hold it while the converted value is alive.
-fn find(
+pub(super) fn find(
     device: &impl ControlDevice,
     connector: connector::Handle,
     name: &str,

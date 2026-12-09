@@ -1,8 +1,9 @@
-//! Fitting light above reference white into an SDR output, on the CPU.
+//! Fitting light above reference white into what an output shows, on the CPU.
 //!
 //! The CPU reference the tests hold `color_convert.glsl` to — the shader does
 //! the per-pixel work — so both must use the same constants. Light is measured
-//! with `1.0` at reference white, and the output can show nothing above it.
+//! with `1.0` at reference white, and the output can show nothing above its
+//! own headroom.
 //!
 //! Below [`KNEE`] light passes untouched, so SDR content and the midtones of
 //! HDR content keep their exact levels. Above it an extended Reinhard
@@ -19,20 +20,20 @@ pub const KNEE: f64 = 0.75;
 pub const OUTPUT_GAMMA: f64 = 2.2;
 
 /// `light` with its highlights compressed so `headroom` — the content's peak
-/// over its reference white — lands on `1.0`.
+/// over its reference white — lands on `target`, the output's headroom.
 #[cfg(test)]
-pub fn tone_map(light: [f64; 3], headroom: f64) -> [f64; 3] {
+pub fn tone_map(light: [f64; 3], headroom: f64, target: f64) -> [f64; 3] {
     let brightest = light.into_iter().fold(0.0, f64::max);
-    if headroom <= 1.0 || brightest <= KNEE {
+    if headroom <= target || brightest <= KNEE {
         return light;
     }
-    let gain = shoulder(brightest, headroom) / brightest;
+    let gain = shoulder(brightest, headroom, target) / brightest;
     light.map(|channel| channel * gain)
 }
 
 #[cfg(test)]
-fn shoulder(light: f64, headroom: f64) -> f64 {
-    let span = 1.0 - KNEE;
+fn shoulder(light: f64, headroom: f64, target: f64) -> f64 {
+    let span = target - KNEE;
     let over = (light - KNEE) / span;
     let white = (headroom - KNEE) / span;
     KNEE + span * over * (1.0 + over / (white * white)) / (1.0 + over)
@@ -51,7 +52,7 @@ mod tests {
     const PQ_HEADROOM: f64 = 10_000.0 / 203.0;
 
     fn mapped(light: f64, headroom: f64) -> f64 {
-        tone_map([light; 3], headroom)[0]
+        tone_map([light; 3], headroom, 1.0)[0]
     }
 
     #[test]
@@ -112,7 +113,7 @@ mod tests {
 
     #[test]
     fn the_brightest_channel_sets_the_gain_so_hue_survives() {
-        let [red, green, blue] = tone_map([4.0, 2.0, 1.0], PQ_HEADROOM);
+        let [red, green, blue] = tone_map([4.0, 2.0, 1.0], PQ_HEADROOM, 1.0);
         assert!((green / red - 0.5).abs() < 1e-12);
         assert!((blue / red - 0.25).abs() < 1e-12);
     }

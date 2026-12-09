@@ -2,12 +2,13 @@
 //!
 //! # The output encoding
 //!
-//! Outputs are driven 8-bit SDR, and the framebuffer holds what undescribed
-//! surfaces are defined to be: sRGB primaries, a `gamma22` curve, `1.0` at
-//! reference white. Undescribed surfaces are blended in it as they are, with
-//! no conversion at all, and [`output_encoding`] is what the output and every
-//! surface's preferred description report, so a well-behaved client renders
-//! straight into it.
+//! An SDR output is driven sRGB with a `gamma22` curve, `1.0` at reference
+//! white; an HDR one scans out BT.2020 primaries under PQ, with `1.0` at the
+//! SDR reference white it reports. Undescribed surfaces are defined to be in
+//! the SDR encoding, so on an SDR output they are blended in as they are,
+//! with no conversion at all, and [`output_encoding`] is what the output and
+//! every surface's preferred description report, so a well-behaved client
+//! renders straight into it.
 //!
 //! A surface described as anything else is converted into that encoding as it
 //! is drawn: decoded to linear light with its reference white on `1.0`, moved
@@ -81,6 +82,64 @@ struct Levels {
     peak: f64,
 }
 
+/// How an output encodes its framebuffer: the curve, the primaries and the
+/// light levels the shader's encode half works to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutputEncoding {
+    /// The curve the framebuffer signal is in: a power curve on SDR, PQ on
+    /// HDR.
+    pub transfer: TransferKind,
+    /// The power curve's exponent; unused on the absolute curves.
+    pub transfer_param: f32,
+    /// The primaries the output scans out.
+    pub primaries: NamedPrimaries,
+    /// The cd/m² a linear `1.0` encodes.
+    pub reference: f32,
+    /// The brightest cd/m² the output shows: tone mapping's target.
+    pub peak: f32,
+    /// The panel's black level in cd/m², for the HDR description.
+    pub min: f32,
+}
+
+impl OutputEncoding {
+    /// 8-bit SDR: sRGB primaries, `gamma22`, reference white at the signal's
+    /// top.
+    pub fn sdr() -> Self {
+        Self {
+            transfer: TransferKind::Power,
+            transfer_param: OUTPUT_GAMMA as f32,
+            primaries: NamedPrimaries::Srgb,
+            reference: 203.0,
+            peak: 203.0,
+            min: 0.0,
+        }
+    }
+
+    /// BT.2100 PQ at the panel's luminances, with SDR white at
+    /// `sdr_reference`.
+    pub fn hdr(sdr_reference: f32, peak: f32, min: f32) -> Self {
+        Self {
+            transfer: TransferKind::St2084Pq,
+            transfer_param: 1.0,
+            primaries: NamedPrimaries::Bt2020,
+            reference: sdr_reference.max(1.0),
+            peak: peak.max(sdr_reference),
+            min,
+        }
+    }
+
+    /// The content peak the output shows, over its reference white.
+    pub fn headroom(&self) -> f32 {
+        self.peak / self.reference
+    }
+
+    /// Whether the framebuffer holds the SDR encoding undescribed surfaces
+    /// are already in, so they can be drawn untouched.
+    pub fn is_sdr(&self) -> bool {
+        self.transfer == TransferKind::Power
+    }
+}
+
 /// What the output scans out, and so what every surface should render into.
 pub fn output_encoding() -> DescriptionKind {
     let luminances = NamedTransferFunction::Gamma22.default_luminances();
@@ -100,12 +159,16 @@ impl SurfaceTransform {
     ///
     /// `None` for a description this compositor cannot decode — an ICC
     /// profile, which is refused at creation anyway.
-    pub fn for_description(description: &ImageDescription) -> Option<Self> {
+    pub fn for_description(
+        description: &ImageDescription,
+        output: &OutputEncoding,
+    ) -> Option<Self> {
         match description.kind() {
             DescriptionKind::Parametric(parametric) => Some(Self::from_parts(
                 parametric.primaries,
                 parametric.transfer,
                 parametric_levels(parametric),
+                output,
             )),
             // scRGB: BT.709 primaries, linear, 1.0 at 80 cd/m² and 125.0 at
             // 10000, with the protocol's suggested reference white of 203.
@@ -117,6 +180,7 @@ impl SurfaceTransform {
                     reference: 203.0,
                     peak: 10_000.0,
                 },
+                output,
             )),
             DescriptionKind::WindowsBt2100 => Some(Self::from_parts(
                 PrimariesSpec::Named(NamedPrimaries::Bt2020),
@@ -126,12 +190,18 @@ impl SurfaceTransform {
                     reference: 203.0,
                     peak: 10_000.0,
                 },
+                output,
             )),
             DescriptionKind::Icc(_) => None,
         }
     }
 
-    fn from_parts(primaries: PrimariesSpec, transfer: TransferFunction, levels: Levels) -> Self {
+    fn from_parts(
+        primaries: PrimariesSpec,
+        transfer: TransferFunction,
+        levels: Levels,
+        output: &OutputEncoding,
+    ) -> Self {
         let (kind, param) = kind_of(transfer);
         let reference = levels.reference.max(1.0);
 
@@ -157,24 +227,35 @@ impl SurfaceTransform {
             },
             luminance_scale: luminance_scale as f32,
             headroom: (levels.peak / reference) as f32,
-            primaries: to_output_primaries(primaries),
+            primaries: to_output_primaries(primaries, output),
         }
     }
 
-    /// Whether the surface is already in the output encoding, so it can be
-    /// drawn exactly as an undescribed one is.
-    pub fn is_passthrough(&self) -> bool {
+    /// Whether the surface is already in the output's encoding, so it can be
+    /// drawn untouched: like an undescribed one on SDR, straight through on
+    /// HDR.
+    pub fn is_passthrough(&self, output: &OutputEncoding) -> bool {
         let close = |value: f32, expected: f32| (value - expected).abs() < PASSTHROUGH_TOLERANCE;
-        self.transfer == TransferKind::Power
-            && close(self.transfer_param, OUTPUT_GAMMA as f32)
-            && close(self.luminance_scale, 1.0)
-            && self.headroom <= 1.0 + PASSTHROUGH_TOLERANCE
-            && self
-                .primaries
-                .iter()
-                .flatten()
-                .zip(IDENTITY_MATRIX.iter().flatten())
-                .all(|(value, expected)| close(*value, *expected))
+        let primaries_match = self
+            .primaries
+            .iter()
+            .flatten()
+            .zip(IDENTITY_MATRIX.iter().flatten())
+            .all(|(value, expected)| close(*value, *expected));
+        self.headroom <= output.headroom() + PASSTHROUGH_TOLERANCE
+            && primaries_match
+            && match output.transfer {
+                TransferKind::Power => {
+                    self.transfer == TransferKind::Power
+                        && close(self.transfer_param, output.transfer_param)
+                        && close(self.luminance_scale, 1.0)
+                }
+                TransferKind::St2084Pq => {
+                    self.transfer == TransferKind::St2084Pq
+                        && close(self.luminance_scale, 1.0 / output.reference)
+                }
+                _ => false,
+            }
     }
 }
 
@@ -217,13 +298,13 @@ fn kind_of(transfer: TransferFunction) -> (TransferKind, f32) {
     }
 }
 
-/// The matrix from `primaries` onto the output's sRGB primaries, adapted to
-/// its D65 white.
+/// The matrix from `primaries` onto the output's primaries, adapted to the
+/// output's white.
 ///
 /// Falls back to the identity when the volume is degenerate: a client that
 /// sent nonsense should look untouched, not inverted.
-fn to_output_primaries(primaries: PrimariesSpec) -> [[f32; 3]; 3] {
-    convert_to_output(primaries).unwrap_or_else(|| {
+fn to_output_primaries(primaries: PrimariesSpec, output: &OutputEncoding) -> [[f32; 3]; 3] {
+    convert_to_output(primaries, output).unwrap_or_else(|| {
         tracing::debug!(
             ?primaries,
             "degenerate primaries; leaving the colours alone"
@@ -232,15 +313,16 @@ fn to_output_primaries(primaries: PrimariesSpec) -> [[f32; 3]; 3] {
     })
 }
 
-fn convert_to_output(primaries: PrimariesSpec) -> Option<[[f32; 3]; 3]> {
+fn convert_to_output(primaries: PrimariesSpec, output: &OutputEncoding) -> Option<[[f32; 3]; 3]> {
     let source = primaries.to_xyz_matrix()?;
-    let output = math::invert(math::rgb_to_xyz(named::SRGB)?)?;
+    let output_primaries = output.primaries.primaries();
+    let output = math::invert(math::rgb_to_xyz(output_primaries)?)?;
     let source_white = primaries.resolve().white;
-    let adapted = if source_white == named::SRGB.white {
+    let adapted = if source_white == output_primaries.white {
         source
     } else {
         math::multiply(
-            math::chromatic_adaptation(source_white, named::SRGB.white)?,
+            math::chromatic_adaptation(source_white, output_primaries.white)?,
             source,
         )
     };
@@ -272,12 +354,14 @@ mod tests {
                 reference: f64::from(luminances.reference),
                 peak: f64::from(luminances.max),
             },
+            &OutputEncoding::sdr(),
         )
     }
 
     fn described(kind: DescriptionKind) -> SurfaceTransform {
         let description = Registry::new().intern(kind);
-        SurfaceTransform::for_description(&description).expect("a transform")
+        SurfaceTransform::for_description(&description, &OutputEncoding::sdr())
+            .expect("a transform")
     }
 
     /// Decodes and converts the way the shader does, on the CPU: linear light
@@ -303,7 +387,7 @@ mod tests {
     /// The whole shader: what reaches the framebuffer.
     fn output_signal(transform: SurfaceTransform, signal: [f64; 3]) -> [f64; 3] {
         let light = apply(transform, signal).map(|channel| channel.max(0.0));
-        tone_map(light, f64::from(transform.headroom)).map(encode)
+        tone_map(light, f64::from(transform.headroom), 1.0).map(encode)
     }
 
     fn decode(kind: TransferKind, param: f32, signal: f64) -> f64 {
@@ -349,8 +433,11 @@ mod tests {
 
     #[test]
     fn a_surface_in_the_output_encoding_is_drawn_untouched() {
-        assert!(described(output_encoding()).is_passthrough());
-        assert!(transform(NamedPrimaries::Srgb, NamedTransferFunction::Gamma22).is_passthrough());
+        assert!(described(output_encoding()).is_passthrough(&OutputEncoding::sdr()));
+        assert!(
+            transform(NamedPrimaries::Srgb, NamedTransferFunction::Gamma22)
+                .is_passthrough(&OutputEncoding::sdr())
+        );
     }
 
     #[test]
@@ -367,12 +454,12 @@ mod tests {
             (NamedPrimaries::Srgb, NamedTransferFunction::ExtLinear),
         ] {
             assert!(
-                !transform(primaries, transfer).is_passthrough(),
+                !transform(primaries, transfer).is_passthrough(&OutputEncoding::sdr()),
                 "{primaries:?} {transfer:?} must go through the colour shader"
             );
         }
-        assert!(!described(DescriptionKind::WindowsScrgb).is_passthrough());
-        assert!(!described(DescriptionKind::WindowsBt2100).is_passthrough());
+        assert!(!described(DescriptionKind::WindowsScrgb).is_passthrough(&OutputEncoding::sdr()));
+        assert!(!described(DescriptionKind::WindowsBt2100).is_passthrough(&OutputEncoding::sdr()));
     }
 
     #[test]
@@ -558,7 +645,10 @@ mod tests {
     #[test]
     fn an_icc_description_has_no_transform() {
         let description = Registry::new().intern(DescriptionKind::Icc(IccData::new(vec![1, 2, 3])));
-        assert_eq!(SurfaceTransform::for_description(&description), None);
+        assert_eq!(
+            SurfaceTransform::for_description(&description, &OutputEncoding::sdr()),
+            None
+        );
     }
 
     #[test]
@@ -581,7 +671,7 @@ mod tests {
         assert!((transform.luminance_scale - 1.0).abs() < 1e-6);
         assert!((transform.headroom - 1.0).abs() < 1e-6);
         assert!(
-            !transform.is_passthrough(),
+            !transform.is_passthrough(&OutputEncoding::sdr()),
             "P3 primaries still need converting"
         );
     }
@@ -595,7 +685,7 @@ mod tests {
             white: math::Chromaticity::new(0.3127, 0.3290),
         };
         assert_eq!(
-            to_output_primaries(PrimariesSpec::Raw(degenerate)),
+            to_output_primaries(PrimariesSpec::Raw(degenerate), &OutputEncoding::sdr()),
             IDENTITY_MATRIX
         );
     }

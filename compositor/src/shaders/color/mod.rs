@@ -3,7 +3,7 @@ use smithay::backend::renderer::gles::{
 };
 
 use crate::{
-    color::pipeline::SurfaceTransform,
+    color::pipeline::{OutputEncoding, SurfaceTransform},
     shaders::rounded_corner::{CLIPPING_SHADER, RoundedCornerShader},
 };
 
@@ -35,6 +35,10 @@ impl ColorConvertShader {
             UniformName::new("luminance_scale", UniformType::_1f),
             UniformName::new("headroom", UniformType::_1f),
             UniformName::new("primaries", UniformType::Matrix3x3),
+            UniformName::new("out_kind", UniformType::_1i),
+            UniformName::new("out_param", UniformType::_1f),
+            UniformName::new("out_reference", UniformType::_1f),
+            UniformName::new("out_headroom", UniformType::_1f),
         ]);
         uniforms
     }
@@ -62,7 +66,10 @@ impl ColorConvertShader {
     }
 
     /// The uniforms on top of [`RoundedCornerShader::uniform_values`].
-    pub fn uniform_values(transform: SurfaceTransform) -> [Uniform<'static>; 5] {
+    pub fn uniform_values(
+        transform: SurfaceTransform,
+        output: &OutputEncoding,
+    ) -> [Uniform<'static>; 9] {
         [
             Uniform::new("tf_kind", transform.transfer as i32),
             Uniform::new("tf_param", transform.transfer_param),
@@ -77,6 +84,10 @@ impl ColorConvertShader {
                     transpose: false,
                 },
             ),
+            Uniform::new("out_kind", output.transfer as i32),
+            Uniform::new("out_param", output.transfer_param),
+            Uniform::new("out_reference", output.reference),
+            Uniform::new("out_headroom", output.headroom()),
         ]
     }
 }
@@ -140,7 +151,10 @@ mod tests {
             primaries: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         };
         let declared = ColorConvertShader::uniforms();
-        let values = ColorConvertShader::uniform_values(transform);
+        let values = ColorConvertShader::uniform_values(
+            transform,
+            &crate::color::pipeline::OutputEncoding::sdr(),
+        );
         for value in &values {
             assert!(
                 declared.iter().any(|name| name.name == value.name),
@@ -163,7 +177,11 @@ mod tests {
             headroom: 1.0,
             primaries: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         };
-        let [.., matrix] = ColorConvertShader::uniform_values(transform);
+        let values = ColorConvertShader::uniform_values(
+            transform,
+            &crate::color::pipeline::OutputEncoding::sdr(),
+        );
+        let matrix = &values[4];
         assert_eq!(
             matrix.value,
             UniformValue::Matrix3x3 {

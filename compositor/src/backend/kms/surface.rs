@@ -53,14 +53,16 @@ use smithay::{
 };
 
 use crate::rendering::{corners::CornerMemory, warp::WarpCanvases};
+use crate::utils::edid::EdidInfo;
 use crate::utils::output_setting::output_setting;
 use crate::{
     backend::{
         frame_clock::FrameClock,
         kms::{
             KmsState,
-            deep_color::{color_formats, wants_deep_color},
+            deep_color::{color_formats, wants_deep_color, wants_hdr},
             feedback::SurfaceFeedback,
+            hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
             present_watch::{PATIENCE, PresentWatch},
             renderer,
@@ -165,6 +167,8 @@ pub struct Surface {
     pub vrr_gate: VrrGate,
     /// Whether the formats it was built with put 10-bit ones first.
     pub deep_color: bool,
+    /// Whether it scans out BT.2100 PQ.
+    pub hdr: bool,
     /// Whether the panel is powered.
     ///
     /// A blanked output keeps its `Output`, its workspaces and its windows —
@@ -301,11 +305,9 @@ pub fn enable_head(
         },
     );
 
-    let deep_color = wants_deep_color(output_setting(
-        &config.current,
-        &head.name,
-        head.identity.as_str(),
-    ));
+    let setting = output_setting(&config.current, &head.name, head.identity.as_str());
+    let hdr = wants_hdr(setting) && head.edid.as_ref().is_some_and(EdidInfo::supports_hdr);
+    let deep_color = wants_deep_color(setting) || hdr;
     let allocator = device.create_allocator(&gbm, api, vulkan);
     let compositor = SurfaceCompositor::new(
         smithay::output::OutputModeSource::Auto(output.downgrade()),
@@ -321,9 +323,27 @@ pub fn enable_head(
         Some(gbm.clone()),
     )
     .with_context(|| format!("failed to create the DRM compositor for {}", head.name))?;
+    let luminance = hdr.then(|| panel_luminance(head.edid.as_ref()));
     if let Some(monitor) = shell.monitor_mut(&output) {
-        monitor.color_mut().depth = ScanoutDepth::of_format(compositor.format());
+        let color = monitor.color_mut();
+        color.depth = ScanoutDepth::of_format(compositor.format());
+        match luminance {
+            Some(luminance) => {
+                let reference = setting
+                    .and_then(|setting| setting.sdr_reference_luminance)
+                    .unwrap_or(DEFAULT_SDR_REFERENCE);
+                color.set_hdr(
+                    f64::from(reference),
+                    f64::from(luminance.peak),
+                    f64::from(luminance.black),
+                );
+            }
+            None => {
+                color.set_sdr();
+            }
+        }
     }
+    set_hdr_signal(&device.drm, connector, luminance);
 
     let vrr_support = compositor
         .vrr_supported(connector)
@@ -369,6 +389,7 @@ pub fn enable_head(
             vrr_support,
             vrr_gate: VrrGate::default(),
             deep_color,
+            hdr,
             powered: true,
         },
     );
