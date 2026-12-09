@@ -18,25 +18,36 @@ use crate::rendering::{
 /// icon at the grab point with its buffer offset (`wl_surface.offset`).
 pub struct DragIcon {
     pub surface: WlSurface,
+    /// The sum of the offsets the client committed: each one moves the icon
+    /// from where the previous commit left it.
+    offset: Point<i32, Logical>,
 }
 
 impl DragIcon {
     pub fn new(surface: WlSurface) -> Self {
-        Self { surface }
+        let mut icon = Self {
+            surface,
+            offset: Point::default(),
+        };
+        icon.take_offset();
+        icon
     }
 
-    /// The buffer offset the client asked for, which places the grab point
-    /// under the pointer.
-    fn offset(&self) -> Point<f64, Logical> {
-        with_states(&self.surface, |states| {
+    /// Adds the offset of the commit that just landed. Called on every commit
+    /// of the icon surface: an offset counts once, from the commit that sent
+    /// it.
+    pub fn take_offset(&mut self) {
+        let delta = with_states(&self.surface, |states| {
             states
                 .cached_state
                 .get::<SurfaceAttributes>()
                 .current()
                 .buffer_delta
-                .map(|delta| delta.to_f64())
-                .unwrap_or_default()
-        })
+                .take()
+        });
+        if let Some(delta) = delta {
+            self.offset += delta;
+        }
     }
 }
 
@@ -56,7 +67,7 @@ impl Cursor {
         let Some(icon) = &self.drag_icon else {
             return;
         };
-        let location = (local + icon.offset()).to_physical_precise_round(scale);
+        let location = (local + icon.offset.to_f64()).to_physical_precise_round(scale);
         let surfaces = surface_elements(
             renderer,
             &icon.surface,
