@@ -197,7 +197,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         })?;
     let primary_node = DrmNode::from_path(&primary_path)
         .with_context(|| format!("not a DRM node: {}", primary_path.display()))?;
-    let primary_render_node = render_node_for(primary_node);
+    let primary_render_node = primary_gpu::render_node(primary_node, &seat_name);
     tracing::info!(node = %primary_node, render = %primary_render_node, ?api, "primary GPU selected");
 
     state.backend = BackendState::Kms(Box::new(KmsState {
@@ -385,7 +385,10 @@ fn replace_primary_that_failed_to_open(state: &mut State) -> Result<(), KmsError
     };
     tracing::warn!(failed = %kms.primary_node, %node, "the chosen GPU did not open; compositing on another one");
     kms.primary_node = node;
-    kms.primary_render_node = render_node_for(node);
+    kms.primary_render_node = primary_gpu::render_node(node, &kms.session.seat());
+    if let Some(device) = kms.devices.get_mut(&node) {
+        device.render_node = kms.primary_render_node;
+    }
     renderer::attach_renderer(state, node)?;
     if let Some(kms) = state.backend.kms() {
         let driver = kms
@@ -463,8 +466,12 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
 
     // Only the primary GPU gets its renderer now: it composites every
     // output. Another GPU gets one when a head on it lights up.
-    let render_node = render_node_for(node);
     let is_primary = node == kms.primary_node;
+    let render_node = if is_primary {
+        kms.primary_render_node
+    } else {
+        render_node_for(node)
+    };
     let (gbm, renderer_state) = if is_primary {
         let gbm = renderer::create_renderer(&mut kms.gpu_manager, fd, node, render_node)?;
         compile_effect_shaders(kms, render_node, &driver);
