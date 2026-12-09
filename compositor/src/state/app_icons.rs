@@ -173,10 +173,13 @@ impl State {
             .with_gles(|renderer| Snapshot::capture(renderer, &window, scale))
             .flatten()
             .or_else(|| {
-                self.shell
-                    .last_frame(id)
-                    .cloned()
-                    .map(Snapshot::from_texture)
+                let frame = self.shell.last_frame(id).cloned();
+                tracing::debug!(
+                    ?id,
+                    kept = frame.is_some(),
+                    "the window is gone; it closes from its last frame"
+                );
+                frame.map(Snapshot::from_texture)
             });
         let Some(snapshot) = snapshot else {
             return false;
