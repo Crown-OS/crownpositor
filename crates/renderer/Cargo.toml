@@ -1,0 +1,13 @@
+[package]
+name = "crownpositor-renderer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crownpositor-core = { path = "../core" }
+crownpositor-effects = { path = "../effects" }
+crownpositor-shell = { path = "../shell" }
+smithay = { workspace = true, features = ["desktop","wayland_frontend","renderer_glow"] }
+protocols = { path = "../../protocols" }
+tracing.workspace = true

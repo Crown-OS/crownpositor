@@ -15,7 +15,7 @@ use smithay::backend::renderer::{
     multigpu::Error as MultiError,
 };
 
-use crate::backend::render::KmsRenderer;
+use crownpositor_gpu::KmsRenderer;
 
 /// A renderer whose frames are, underneath, a [`GlesFrame`].
 pub trait GlesBacked:

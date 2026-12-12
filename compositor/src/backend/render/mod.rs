@@ -16,15 +16,7 @@
 //!   sees `Allocator<Buffer = Dmabuf>`, so the day smithay grows a Vulkan
 //!   renderer the swap happens behind these two seams and nowhere else.
 
-use crate::{
-    rendering::{decorate::TileDecorator, rounded::GlesDecorator},
-    shaders::{
-        agent_glow::AgentGlowShader, blur::BlurShaders, border::BorderShader,
-        color::ColorConvertShader, flood::FloodShader, glazed::GlazedShader,
-        lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader, shadow::ShadowShader,
-        sprite_blur::SpriteBlurShader, title_bar::TitleBarShader, warp::WarpShaders,
-    },
-};
+use crate::rendering::{decorate::TileDecorator, rounded::GlesDecorator};
 pub use crownpositor_gpu::{
     CrownAllocator, DmabufExporter, GraphicsApi, KmsGpuManager, KmsRenderer, RenderInitError,
 };
@@ -58,20 +50,7 @@ impl CrownRenderer for GlesRenderer {
     type Decorator<'frame> = GlesDecorator<'frame>;
 
     fn compile_shaders(&mut self) -> Result<(), RenderInitError> {
-        RoundedCornerShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        ColorConvertShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        BlurShaders::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        BorderShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        if let Err(error) = AgentGlowShader::init(self) {
-            tracing::warn!(%error, "screens that agents control will not glow");
-        }
-        ShadowShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        WarpShaders::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        SpriteBlurShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        LockGlyphShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        FloodShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        TitleBarShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        GlazedShader::init(self).map_err(|err| RenderInitError::Shader(err.to_string()))
+        crownpositor_effects::compile_shaders(self)
     }
 }
 
@@ -79,29 +58,7 @@ impl<'render> CrownRenderer for KmsRenderer<'render> {
     type Decorator<'frame> = GlesDecorator<'frame>;
 
     fn compile_shaders(&mut self) -> Result<(), RenderInitError> {
-        // The programs land in the GLES renderer's EGL user data, so they
-        // persist per GPU, not per `MultiRenderer` instance.
-        RoundedCornerShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        ColorConvertShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        BlurShaders::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        BorderShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        if let Err(error) = AgentGlowShader::init(self.as_mut()) {
-            tracing::warn!(%error, "screens that agents control will not glow");
-        }
-        ShadowShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        WarpShaders::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        SpriteBlurShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        LockGlyphShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        FloodShader::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        TitleBarShader::init(self.as_mut())
-            .map_err(|err| RenderInitError::Shader(err.to_string()))?;
-        GlazedShader::init(self.as_mut()).map_err(|err| RenderInitError::Shader(err.to_string()))
+        crownpositor_effects::compile_shaders(self.as_mut())
     }
 }
 

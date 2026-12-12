@@ -1,0 +1,19 @@
+[package]
+name = "crownpositor-effects"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+config = { path = "../../config" }
+protocols = { path = "../../protocols" }
+lockscreen = { path = "../../lockscreen" }
+crownpositor-core = { path = "../core" }
+crownpositor-layout = { path = "../layout" }
+crownpositor-color = { path = "../color" }
+crownpositor-gpu = { path = "../gpu" }
+smithay = { workspace = true, features = ["desktop", "wayland_frontend", "renderer_glow","renderer_multi"] }
+tracing.workspace = true
+tiny-skia = "0.12.0"
+skrifa = "0.40"
+cosmic-text = { version = "0.19", default-features = false, features = ["std","swash","fontconfig","sys-locale"] }

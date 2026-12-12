@@ -11,8 +11,8 @@ use smithay::{
 };
 
 use crate::{
-    color::pipeline::{OutputEncoding, SurfaceTransform, output_encoding},
-    rendering::color::{ColorConversions, Conversion},
+    conversions::{ColorConversions, Conversion},
+    pipeline::{OutputEncoding, SurfaceTransform, output_encoding},
 };
 
 #[derive(Debug, Default)]

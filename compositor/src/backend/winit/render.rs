@@ -5,6 +5,7 @@
 //! the window; the area of a viewport that is not connected stays dark grey.
 
 use anyhow::{Context, anyhow};
+use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -32,10 +33,7 @@ use crate::{
         winit::{WinitState, viewport::Viewport},
     },
     rendering::{
-        self, FrameStyle,
-        blur::{BlurConfig, BlurSession},
-        cursor::Cursor,
-        decoration::TextRenderer,
+        self, FrameStyle, blur::BlurConfig, cursor::Cursor, decoration::TextRenderer,
         rounded::GlesDecorator,
     },
     shell::{Shell, decoration::Control},
@@ -353,23 +351,20 @@ fn draw_viewport(
     // clip to.
     let bounds: Rectangle<i32, Physical> =
         Rectangle::from_size(monitor.geometry().size.to_physical_precise_round(scale));
-    viewport.blur.begin_frame();
-    viewport.corners.begin_frame();
-    viewport.canvases.begin_frame();
-    let content = viewport.blur.content();
-    let blur_config = BlurConfig::new(scene.appearance, scene.glass);
-    let blur_config = if scene.shell.lock_screen.is_active() {
-        blur_config.for_lock()
-    } else {
-        blur_config
-    };
-    let blur = blur_config.enabled.then_some(BlurSession {
-        cache: &mut viewport.blur,
-        config: blur_config,
+    let RenderPlan { content, blur } = FrameRequest {
+        bounds,
         transform: viewport.output.current_transform(),
-        output: bounds,
-    });
-
+    }
+    .prepare(
+        SceneSnapshot {
+            locked: scene.shell.lock_screen.is_active(),
+            fullscreen: crate::shell::gaming::scanout_tile(monitor).is_some(),
+            blur: BlurConfig::new(scene.appearance, scene.glass),
+        },
+        &mut viewport.blur,
+        &mut viewport.corners,
+        || viewport.canvases.begin_frame(),
+    );
     let elements = rendering::output_elements(
         scene.shell,
         monitor,

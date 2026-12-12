@@ -1,6 +1,6 @@
 mod backend;
 mod brightness;
-mod color;
+use crownpositor_color as color;
 mod controls;
 mod handlers;
 mod input;
@@ -8,7 +8,7 @@ use crownpositor_layout as layout;
 mod logging;
 mod menu;
 mod rendering;
-mod shaders;
+use crownpositor_effects::shaders;
 mod shell;
 mod state;
 mod utils;

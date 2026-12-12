@@ -397,10 +397,13 @@ dependencies = [
  "crownpositor-backend",
  "crownpositor-backend-kms",
  "crownpositor-backend-winit",
+ "crownpositor-color",
  "crownpositor-control",
  "crownpositor-core",
+ "crownpositor-effects",
  "crownpositor-gpu",
  "crownpositor-layout",
+ "crownpositor-renderer",
  "crownpositor-shell",
  "ddc",
  "ddc-i2c",
@@ -633,6 +636,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-color"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "protocols",
+ "smithay",
+ "tracing",
+]
+
+[[package]]
 name = "crownpositor-control"
 version = "0.1.0"
 dependencies = [
@@ -645,6 +658,24 @@ name = "crownpositor-core"
 version = "0.1.0"
 dependencies = [
  "smithay",
+]
+
+[[package]]
+name = "crownpositor-effects"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "cosmic-text",
+ "crownpositor-color",
+ "crownpositor-core",
+ "crownpositor-gpu",
+ "crownpositor-layout",
+ "lockscreen",
+ "protocols",
+ "skrifa 0.40.0",
+ "smithay",
+ "tiny-skia",
+ "tracing",
 ]
 
 [[package]]
@@ -664,6 +695,18 @@ dependencies = [
  "crownpositor-core",
  "protocols",
  "smithay",
+]
+
+[[package]]
+name = "crownpositor-renderer"
+version = "0.1.0"
+dependencies = [
+ "crownpositor-core",
+ "crownpositor-effects",
+ "crownpositor-shell",
+ "protocols",
+ "smithay",
+ "tracing",
 ]
 
 [[package]]

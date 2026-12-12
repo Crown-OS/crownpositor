@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use config::Vrr;
+use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use protocols::tearing_control::wants_async_presentation;
 use smithay::{
     backend::drm::{
@@ -75,7 +76,7 @@ use crate::{
     color::output::ScanoutDepth,
     rendering::{
         self, FrameStyle,
-        blur::{BlurCache, BlurConfig, BlurSession},
+        blur::{BlurCache, BlurConfig},
         rounded::GlesDecorator,
     },
     shell::{
@@ -658,23 +659,16 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     let game = scanout
         .filter(|_| demand.tearing)
         .map(|tile| Id::from(tile.surface()));
-    surface.blur.begin_frame();
-    surface.corners.begin_frame();
-    surface.canvases.begin_frame();
-    let content = surface.blur.content();
-    let locked = shell.lock_screen.is_active();
-    let blur_config = if locked {
-        blur_config.for_lock()
-    } else {
-        blur_config
-    };
-    let blur = (blur_config.enabled && (locked || !fullscreen)).then_some(BlurSession {
-        cache: &mut surface.blur,
-        config: blur_config,
-        transform,
-        output: bounds,
-    });
-
+    let RenderPlan { content, blur } = FrameRequest { bounds, transform }.prepare(
+        SceneSnapshot {
+            locked: shell.lock_screen.is_active(),
+            fullscreen,
+            blur: blur_config,
+        },
+        &mut surface.blur,
+        &mut surface.corners,
+        || surface.canvases.begin_frame(),
+    );
     let elements = rendering::output_elements(
         shell,
         monitor,

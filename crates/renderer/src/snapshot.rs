@@ -34,7 +34,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::rendering::gles::GlesBacked;
+use crate::gles::GlesBacked;
 
 const TRANSPARENT: [f32; 4] = [0.0; 4];
 

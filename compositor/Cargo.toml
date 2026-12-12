@@ -24,6 +24,9 @@ features = [
 ]
 
 [dependencies]
+crownpositor-renderer = { path = "../crates/renderer" }
+crownpositor-effects = { path = "../crates/effects" }
+crownpositor-color = { path = "../crates/color" }
 crownpositor-backend-winit = { path = "../crates/backend-winit" }
 crownpositor-backend-kms = { path = "../crates/backend-kms" }
 crownpositor-backend = { path = "../crates/backend" }

@@ -113,7 +113,7 @@ fn black_body(kelvin: f64) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::output::OutputColor;
+    use crate::output::OutputColor;
 
     const SIZE: u32 = 256;
 

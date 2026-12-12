@@ -1,4 +1,3 @@
-pub use crownpositor_core::affine;
 pub mod app_icon;
 pub mod app_key;
 pub mod client_identity;
@@ -19,11 +18,9 @@ pub use crownpositor_core::pixels;
 pub mod privilege;
 pub mod process_env;
 pub mod raster;
-pub mod region;
 pub mod runtime;
 pub use crownpositor_core::scale;
 pub mod secrets_daemon;
-pub mod squircle;
 pub mod surface;
 pub mod syncobj;
 pub mod token;

@@ -337,7 +337,7 @@ fn convert_to_output(primaries: PrimariesSpec, output: &OutputEncoding) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::tone_map::{encode, tone_map};
+    use crate::tone_map::{encode, tone_map};
     use protocols::color_management::{
         math::Primaries,
         record::{IccData, Luminances},

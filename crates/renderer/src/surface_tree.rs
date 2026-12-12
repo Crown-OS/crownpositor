@@ -25,7 +25,7 @@ use smithay::{
     wayland::compositor::{SurfaceData, TraversalAction, with_surface_tree_downward},
 };
 
-use crate::{rendering::unstretched::Unstretched, utils::affine::UniformAffine};
+use crate::{unstretched::Unstretched, utils::affine::UniformAffine};
 
 pub type SurfaceElement<R> = Unstretched<WaylandSurfaceRenderElement<R>>;
 pub type TransformedSurface<R> = RescaleRenderElement<SurfaceElement<R>>;

@@ -12,7 +12,6 @@
 //! three by the same factor, which keeps hue and saturation.
 
 /// Where the shoulder starts, as a fraction of reference white.
-#[cfg(test)]
 pub const KNEE: f64 = 0.75;
 
 /// The output's encoding exponent: the `gamma22` the output describes itself

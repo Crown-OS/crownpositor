@@ -24,8 +24,8 @@ use smithay::{
 use crate::{
     rendering::{decoration::palette::FramePalette, gles::GlesBacked},
     shaders::title_bar::{TitleBarShader, TitleBarUniforms},
-    shell::decoration::Control,
 };
+use crownpositor_layout::decoration::Control;
 
 /// What a decorator needs to build one window's titlebar.
 #[derive(Debug, Clone)]

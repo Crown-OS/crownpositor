@@ -57,6 +57,7 @@ mod stack;
 
 pub use backdrop::BlurBackdrop;
 pub use cache::{BlurCache, BlurSession};
+pub use content::ContentDamage;
 pub use glass_glyph::GlassGlyph;
 pub use glow::{GlassKind, Shading};
 pub use lifted::{GlassHandoff, LiftedGlass, bind_scene};

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use smithay::backend::renderer::element::Id;
 
-use crate::color::pipeline::{OutputEncoding, SurfaceTransform};
+use crate::pipeline::{OutputEncoding, SurfaceTransform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conversion {
@@ -75,7 +75,7 @@ impl FromIterator<(Id, Conversion)> for ColorConversions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::pipeline::TransferKind;
+    use crate::pipeline::TransferKind;
 
     fn conversion() -> Conversion {
         Conversion {

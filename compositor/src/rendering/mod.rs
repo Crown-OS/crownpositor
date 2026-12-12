@@ -10,34 +10,34 @@
 //! and Background, so a wallpaper would cover the desktop.
 
 mod agent_view;
-pub mod blur;
-pub mod color;
-pub mod corners;
+pub use crownpositor_color::conversions as color;
+pub use crownpositor_effects::rendering::blur;
+pub use crownpositor_renderer::corners;
 pub mod cursor;
 pub mod decorate;
-pub mod decoration;
+pub use crownpositor_effects::rendering::decoration;
 pub mod element;
-pub mod flood;
+pub use crownpositor_effects::rendering::flood;
 mod frame;
-pub mod framebuffer;
+pub use crownpositor_effects::rendering::framebuffer;
 pub mod fullscreen;
-pub mod glazed;
-pub mod gles;
+pub use crownpositor_effects::rendering::glazed;
+pub use crownpositor_effects::rendering::gles;
 pub mod lock;
 mod lock_glyph;
 pub mod lock_screen;
 mod morph;
-pub mod opaque;
+pub use crownpositor_effects::rendering::opaque;
 pub mod overview;
 mod painter;
 pub mod popup;
 pub mod rounded;
-pub mod shaded_sprite;
-pub mod snapshot;
+pub use crownpositor_effects::rendering::shaded_sprite;
+pub use crownpositor_renderer::snapshot;
 pub mod sources;
-pub mod surface_tree;
+pub use crownpositor_renderer::surface_tree;
 pub mod takeover_button;
-pub mod unstretched;
+pub use crownpositor_renderer::unstretched;
 pub mod warp;
 mod windowcontrol;
 
