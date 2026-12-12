@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{curve::Curve, level::Control};
-use crate::utils::{OutputId, panel::is_internal};
+use crownpositor_core::{id::OutputId, panel::is_internal};
 
 const BACKLIGHT_TYPES: [&str; 3] = ["firmware", "platform", "raw"];
 

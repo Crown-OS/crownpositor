@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use crownos_config::schema::{ContextAccess, Scope};
 use smithay::reexports::wayland_server::Client;
 
-use crate::state::ClientState;
+use crate::client::ClientState;
 
 /// Gates globals that must not reach sandboxed clients: reading or replacing
 /// the clipboard in the background, blanking or reconfiguring outputs, locking

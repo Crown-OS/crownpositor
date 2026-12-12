@@ -9,7 +9,7 @@ use std::{
 
 use smithay::backend::drm::DrmDeviceFd;
 
-use crate::utils::syncobj::Timeline;
+use crate::syncobj::Timeline;
 
 pub struct ExplicitSync {
     acquire: Timeline,

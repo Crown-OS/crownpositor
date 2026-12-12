@@ -1,7 +1,8 @@
 //! The perceptual level clients see, from 0 to [`FULL`], and the lowest level
 //! each control lets an output reach.
 
-use crate::{color::night_light::MIN_BRIGHTNESS, controls::Step};
+use crownpositor_color::night_light::MIN_BRIGHTNESS;
+use crownpositor_session::controls::Step;
 
 pub const FULL: u32 = 10_000;
 

@@ -4,7 +4,7 @@
 //! the async pool and reports the new level through an on-screen display. One
 //! worker applies them in order, so a held key queues steps rather than racing
 //! a dozen tool invocations against each other. Display brightness is the
-//! compositor's own (see [`crate::brightness`]); only its OSD comes through
+//! compositor's own (see `crownpositor_display::brightness`); only its OSD comes through
 //! here.
 
 mod audio;
@@ -17,7 +17,7 @@ use std::{fmt, str::FromStr};
 use thiserror::Error;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::utils::runtime::TaskSender;
+use crate::runtime::TaskSender;
 
 pub use media::MediaCommand;
 use osd::Osd;
@@ -111,7 +111,7 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn start(tasks: &TaskSender) -> Self {
+    pub fn start<State: 'static>(tasks: &TaskSender<State>) -> Self {
         let (requests, queue) = mpsc::unbounded_channel();
         tasks.spawn(work(queue));
         Self { requests }

@@ -13,7 +13,7 @@ use super::{
     device::{Device, Found, ProbeTarget},
     error::DeviceError,
 };
-use crate::utils::OutputId;
+use crownpositor_core::id::OutputId;
 
 #[derive(Debug, Clone)]
 pub enum Job {

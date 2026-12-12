@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::input::{
+use crate::{
+    gestures::{Fingers, SwipeGesture},
     shortcuts::action::{Action, WorkspaceRef},
-    trackpad::gestures::{Fingers, SwipeGesture},
 };
 
 #[derive(Debug, Default)]

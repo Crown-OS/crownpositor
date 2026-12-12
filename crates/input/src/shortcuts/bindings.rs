@@ -7,13 +7,13 @@ use smithay::input::keyboard::{KeysymHandle, ModifiersState};
 
 use config::Keybinds;
 
-use crate::backend::Preference;
-use crate::input::shortcuts::{
+use crate::shortcuts::{
     action::Action,
     chord::{Chord, ModMask, pressed_chords},
     custom::{self, Override},
     defaults,
 };
+use crownpositor_backend::Preference;
 
 #[derive(Debug, Default)]
 pub struct Bindings {
@@ -105,7 +105,7 @@ mod tests {
     use crownos_config::Keybind;
 
     use super::*;
-    use crate::input::shortcuts::action::{Direction, Lid, WorkspaceRef};
+    use crate::shortcuts::action::{Direction, Lid, WorkspaceRef};
 
     fn keybind(written: &str) -> Keybind {
         written

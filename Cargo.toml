@@ -1,6 +1,11 @@
 [workspace]
 members = [
   "compositor",
+  "crates/capture",
+  "crates/wayland",
+  "crates/input",
+  "crates/display",
+  "crates/session",
   "crates/renderer",
   "crates/effects",
   "crates/color",
@@ -25,6 +30,11 @@ members = [
 # from picking the compositor. `cargo test --workspace` still covers depthcut.
 default-members = [
   "compositor",
+  "crates/capture",
+  "crates/wayland",
+  "crates/input",
+  "crates/display",
+  "crates/session",
   "crates/renderer",
   "crates/effects",
   "crates/color",

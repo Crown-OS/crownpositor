@@ -8,7 +8,6 @@ publish = false
 config = { path = "../../config" }
 protocols = { path = "../../protocols" }
 lockscreen = { path = "../../lockscreen" }
-crownpositor-core = { path = "../core" }
 crownpositor-layout = { path = "../layout" }
 crownpositor-color = { path = "../color" }
 crownpositor-gpu = { path = "../gpu" }

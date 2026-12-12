@@ -388,7 +388,6 @@ dependencies = [
  "anyhow",
  "calloop",
  "config",
- "cosmic-text",
  "crownos-config",
  "crownos-ipc",
  "crownos-protocols",
@@ -397,16 +396,19 @@ dependencies = [
  "crownpositor-backend",
  "crownpositor-backend-kms",
  "crownpositor-backend-winit",
+ "crownpositor-capture",
  "crownpositor-color",
  "crownpositor-control",
  "crownpositor-core",
+ "crownpositor-display",
  "crownpositor-effects",
  "crownpositor-gpu",
+ "crownpositor-input",
  "crownpositor-layout",
  "crownpositor-renderer",
+ "crownpositor-session",
  "crownpositor-shell",
- "ddc",
- "ddc-i2c",
+ "crownpositor-wayland",
  "depthcut",
  "futures-util",
  "getrandom 0.3.4",
@@ -418,7 +420,6 @@ dependencies = [
  "resvg",
  "rustix 1.1.4",
  "serde",
- "skrifa 0.40.0",
  "smithay",
  "smithay-drm-extras",
  "spacecontrol",
@@ -636,6 +637,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-capture"
+version = "0.1.0"
+dependencies = [
+ "crownpositor-effects",
+ "protocols",
+ "smithay",
+ "thiserror 2.0.20",
+ "tracing",
+]
+
+[[package]]
 name = "crownpositor-color"
 version = "0.1.0"
 dependencies = [
@@ -661,13 +673,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-display"
+version = "0.1.0"
+dependencies = [
+ "crownpositor-color",
+ "crownpositor-core",
+ "crownpositor-session",
+ "ddc",
+ "ddc-i2c",
+ "parking_lot",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "crownpositor-effects"
 version = "0.1.0"
 dependencies = [
  "config",
  "cosmic-text",
  "crownpositor-color",
- "crownpositor-core",
  "crownpositor-gpu",
  "crownpositor-layout",
  "lockscreen",
@@ -682,6 +710,23 @@ dependencies = [
 name = "crownpositor-gpu"
 version = "0.1.0"
 dependencies = [
+ "smithay",
+ "thiserror 2.0.20",
+ "tracing",
+]
+
+[[package]]
+name = "crownpositor-input"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "crownos-config",
+ "crownpositor-animation",
+ "crownpositor-backend",
+ "crownpositor-display",
+ "crownpositor-layout",
+ "crownpositor-session",
+ "crownpositor-shell",
  "smithay",
  "thiserror 2.0.20",
  "tracing",
@@ -710,6 +755,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-session"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "calloop",
+ "smithay",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "crownpositor-shell"
 version = "0.1.0"
 dependencies = [
@@ -719,6 +777,17 @@ dependencies = [
  "crownpositor-layout",
  "lockscreen",
  "motion",
+ "protocols",
+ "smithay",
+ "tracing",
+]
+
+[[package]]
+name = "crownpositor-wayland"
+version = "0.1.0"
+dependencies = [
+ "crownos-config",
+ "crownos-ipc",
  "protocols",
  "smithay",
  "tracing",

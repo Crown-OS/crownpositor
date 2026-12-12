@@ -1,7 +1,7 @@
 mod backend;
-mod brightness;
 use crownpositor_color as color;
-mod controls;
+use crownpositor_display::brightness;
+use crownpositor_session::controls;
 mod handlers;
 mod input;
 use crownpositor_layout as layout;

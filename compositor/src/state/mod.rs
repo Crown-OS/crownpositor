@@ -7,7 +7,7 @@ mod app_icons;
 mod backend;
 mod brightness;
 pub mod clamshell;
-mod client;
+use crownpositor_wayland::client;
 mod common;
 mod config;
 pub mod consent_dialogs;
@@ -251,7 +251,7 @@ impl State {
         let shell = Shell::try_new(&common.display_handle, &config.current)?;
         let visual_context_rules = config.current.visual_context.clone();
         let xwayland = Xwayland::start(&common.event_loop_handle);
-        let brightness = Brightness::start(&common.tasks);
+        let brightness = Brightness::start(&common.tasks, State::receive_brightness);
 
         let mut state = Self {
             common,

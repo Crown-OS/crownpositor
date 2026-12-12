@@ -14,7 +14,7 @@ use smithay::{
     wayland::{compositor::CompositorClientState, security_context::SecurityContext},
 };
 
-use crate::utils::{
+use crate::{
     app_key::{PeerProcess, host_key, sandboxed_key},
     client_identity,
 };
@@ -34,7 +34,7 @@ pub struct ClientState {
     /// The process that connected, unless the client is sandboxed.
     pub peer_process: Option<PeerProcess>,
     /// Which part of the Android runtime the client is, decided as it
-    /// connected. See [`crate::utils::client_identity`].
+    /// connected. See [`crate::client_identity`].
     pub android_peer: Option<AndroidPeer>,
 }
 

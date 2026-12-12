@@ -22,10 +22,8 @@ pub use device::{CardNode, Device, Found, ProbeTarget};
 pub use level::{Control, FULL, Reading, software_level, software_share};
 pub use worker::{Operation, Outcome};
 
-use crate::{
-    controls::Step,
-    utils::{OutputId, runtime::TaskSender},
-};
+use crownpositor_core::id::OutputId;
+use crownpositor_session::{controls::Step, runtime::TaskSender};
 use hardware::SystemHardware;
 use worker::Job;
 
@@ -63,13 +61,16 @@ pub struct Brightness {
 impl Brightness {
     /// Starts the hardware worker; its outcomes come back to
     /// [`State::receive_brightness`](crate::state::State::receive_brightness).
-    pub fn start(tasks: &TaskSender) -> Self {
+    pub fn start<State: 'static>(
+        tasks: &TaskSender<State>,
+        receive: fn(&mut State, Outcome),
+    ) -> Self {
         let (jobs, requests) = mpsc::unbounded_channel();
         let deliver = tasks.clone();
         tasks.spawn(worker::work(
             requests,
             SystemHardware::default(),
-            move |outcome| deliver.deliver(move |state| state.receive_brightness(outcome)),
+            move |outcome| deliver.deliver(move |state| receive(state, outcome)),
         ));
         Self::with_jobs(jobs, nested_device_from_environment())
     }

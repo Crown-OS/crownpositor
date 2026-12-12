@@ -14,14 +14,14 @@ pub mod copy;
 pub mod copy_cursor;
 mod cursor;
 pub mod delivery;
-pub mod formats;
-mod nv12;
-mod pacing;
+pub use crownpositor_capture::formats;
+use crownpositor_capture::nv12;
+use crownpositor_capture::pacing;
 mod render;
 pub mod screencopy;
 mod session;
 pub mod source;
-pub mod sync;
+pub use crownpositor_capture::sync;
 
 use std::time::Duration;
 

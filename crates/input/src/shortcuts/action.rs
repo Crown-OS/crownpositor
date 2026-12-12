@@ -31,9 +31,9 @@ impl FromStr for Direction {
     }
 }
 
-pub use crate::controls::{Control, MediaCommand, Step};
-pub use crate::shell::workspace::WorkspaceRef;
-pub use crate::state::clamshell::Lid;
+pub use crownpositor_display::clamshell::Lid;
+pub use crownpositor_session::controls::{Control, MediaCommand, Step};
+pub use crownpositor_shell::workspace::WorkspaceRef;
 
 fn parse_workspace(s: &str) -> Result<WorkspaceRef, ParseActionError> {
     if s == "prev" || s == "previous" {
@@ -56,7 +56,7 @@ fn parse_workspace(s: &str) -> Result<WorkspaceRef, ParseActionError> {
         .map_err(|_| ParseActionError::bad_argument("workspace", s))
 }
 
-pub use crate::layout::{SnapZone, WorkspaceMode};
+pub use crownpositor_layout::{SnapZone, WorkspaceMode};
 
 /// Parses the `set-mode` argument. The spellings are the config's own, in
 /// kebab case.
@@ -312,7 +312,7 @@ impl FromStr for Action {
     }
 }
 
-impl From<Direction> for crate::layout::Direction {
+impl From<Direction> for crownpositor_layout::Direction {
     fn from(dir: Direction) -> Self {
         match dir {
             Direction::Left => Self::Left,

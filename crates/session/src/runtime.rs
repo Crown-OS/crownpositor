@@ -24,20 +24,25 @@ use std::{future::Future, sync::Arc};
 use anyhow::Context as _;
 use calloop::{LoopHandle, channel};
 
-use crate::state::State;
-
 /// A completion that runs on the compositor thread with full state access.
-type StateTask = Box<dyn FnOnce(&mut State) + Send>;
+type StateTask<State> = Box<dyn FnOnce(&mut State) + Send>;
 
 /// Handle for spawning async work. Cheap to clone; hand it to anything that
 /// needs to do slow work off the compositor thread.
-#[derive(Clone)]
-pub struct TaskSender {
+pub struct TaskSender<State> {
     runtime: Arc<tokio::runtime::Runtime>,
-    completions: channel::Sender<StateTask>,
+    completions: channel::Sender<StateTask<State>>,
 }
 
-impl TaskSender {
+impl<State> Clone for TaskSender<State> {
+    fn clone(&self) -> Self {
+        Self {
+            runtime: self.runtime.clone(),
+            completions: self.completions.clone(),
+        }
+    }
+}
+impl<State: 'static> TaskSender<State> {
     /// Builds the Tokio pool and plugs its completion channel into the event
     /// loop. Called once, from state construction.
     pub fn init(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {
@@ -49,7 +54,7 @@ impl TaskSender {
             .build()
             .with_context(|| "failed to build the tokio runtime")?;
 
-        let (sender, receiver) = channel::channel::<StateTask>();
+        let (sender, receiver) = channel::channel::<StateTask<State>>();
         handle
             .insert_source(receiver, |event, _, state| {
                 if let channel::Event::Msg(task) = event {

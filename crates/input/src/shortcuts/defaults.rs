@@ -5,7 +5,7 @@
 
 use crownos_config::{KeyCode, Keybind, Mods};
 
-use crate::input::shortcuts::action::{
+use crate::shortcuts::action::{
     Action, Control, Direction, Lid, MediaCommand, SnapZone, Step, WorkspaceRef,
 };
 

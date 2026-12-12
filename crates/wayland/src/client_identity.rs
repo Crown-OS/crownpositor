@@ -9,7 +9,7 @@ use std::path::Path;
 use protocols::crownos_android_shell::AndroidPeer;
 use smithay::reexports::wayland_server::Client;
 
-use crate::state::ClientState;
+use crate::client::ClientState;
 
 /// What the kernel appends to `/proc/<pid>/exe` once the file is replaced, as
 /// a package upgrade does under a running program.

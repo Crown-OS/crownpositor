@@ -26,7 +26,7 @@ use smithay::{
 use protocols::crownos_screencast::MAX_SLOTS;
 
 use crate::{
-    backend::capture::formats::{NV12_CHROMA_PLANE, NV12_LUMA_PLANE},
+    formats::{NV12_CHROMA_PLANE, NV12_LUMA_PLANE},
     shaders::nv12::{CHROMA_BLUE, CHROMA_RED, LUMA, Nv12Shader},
 };
 

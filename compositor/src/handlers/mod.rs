@@ -2,7 +2,7 @@ mod appmenu;
 mod background_effect;
 mod color_management;
 mod commit_timing;
-mod committed_buffer;
+use crownpositor_wayland::committed_buffer;
 mod compositor;
 mod crownos_agent_access;
 mod crownos_agent_cursor;

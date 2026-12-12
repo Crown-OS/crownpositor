@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use config::Binding;
 
-use crate::input::shortcuts::{
+use crate::shortcuts::{
     action::{Action, ParseActionError},
     chord::Chord,
 };
