@@ -26,6 +26,7 @@ pub struct AgentTile {
 }
 
 const OPEN_SECONDS: f32 = 0.3;
+pub const WAVE_SECONDS: f32 = 1.05;
 const STANDARD: CubicBezier = CubicBezier::new(0.4, 0.0, 0.2, 1.0);
 const BAR_EASE: CubicBezier = CubicBezier::new(0.2, 0.9, 0.25, 1.0);
 const DOCK_EASE: CubicBezier = CubicBezier::new(0.34, 1.32, 0.64, 1.0);
@@ -162,9 +163,18 @@ impl AgentView {
     /// The glow keeps turning while the agent works, so a working view always animates.
     pub fn is_animating(&self) -> bool {
         match self.phase {
-            ViewPhase::Watching => !self.finished || self.elapsed < OPEN_SECONDS,
+            ViewPhase::Watching => !self.finished || self.wave_progress().is_some(),
             ViewPhase::TakingOver => !self.is_done(),
         }
+    }
+
+    /// Each transition sends one pulse from the Takeover button.
+    pub fn wave_progress(&self) -> Option<f32> {
+        let duration = match self.phase {
+            ViewPhase::Watching => WAVE_SECONDS,
+            ViewPhase::TakingOver => TAKEOVER_SECONDS,
+        };
+        (self.elapsed < duration).then_some(self.elapsed / duration)
     }
 
     pub fn frame(&self) -> ViewFrame {
@@ -298,6 +308,22 @@ mod tests {
         assert!((first.glow_alpha - 1.0).abs() < 1e-6);
         assert!((first.backdrop_alpha - BACKDROP_ALPHA).abs() < 1e-6);
         assert!((first.button_alpha - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_finished_workspace_animates_through_the_wave_and_then_sleeps() {
+        let mut view = AgentView::watching(OutputId::from_raw(7), 0x2483ff, true);
+        view.step(OPEN_SECONDS);
+        assert!(view.is_animating());
+        assert!(view.wave_progress().unwrap() > 0.0);
+        view.step(WAVE_SECONDS);
+        assert!(!view.is_animating());
+        assert_eq!(view.wave_progress(), None);
+        view.take_over();
+        assert_eq!(view.wave_progress(), Some(0.0));
+        view.step(TAKEOVER_SECONDS);
+        assert!(view.is_done());
+        assert_eq!(view.wave_progress(), None);
     }
 
     #[test]

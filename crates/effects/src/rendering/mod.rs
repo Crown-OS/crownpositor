@@ -7,3 +7,4 @@ pub mod glazed;
 pub mod gles;
 pub mod opaque;
 pub mod shaded_sprite;
+pub mod wave;

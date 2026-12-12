@@ -165,6 +165,14 @@ where
         None
     }
 
+    fn wave(
+        &mut self,
+        _renderer: &mut R,
+        _request: crownpositor_effects::rendering::wave::WaveRequest,
+    ) -> Option<Self::Element> {
+        None
+    }
+
     /// The edge glow of a screen an agent controls. `None` — the default — leaves the screen
     /// without one.
     fn agent_glow(

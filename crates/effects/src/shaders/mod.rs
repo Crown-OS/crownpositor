@@ -12,3 +12,4 @@ pub mod shadow;
 pub mod sprite_blur;
 pub mod title_bar;
 pub mod warp;
+pub mod wave;

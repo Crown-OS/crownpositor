@@ -774,9 +774,14 @@ fn render_surface(
     let mut outcome = RenderOutcome::Failed;
     // A fullscreen client's buffer may be in a format the swapchain is not;
     // the plane only has to accept it.
-    let flags = match fullscreen {
-        true => FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY,
-        false => FrameFlags::DEFAULT,
+    // The wave samples the scene beneath it. Keep that scene in the
+    // framebuffer for the duration of the pulse, including fullscreen video.
+    let flags = if monitor.wave_active() {
+        FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+    } else if fullscreen {
+        FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+    } else {
+        FrameFlags::DEFAULT
     };
     match surface
         .compositor

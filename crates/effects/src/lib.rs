@@ -7,7 +7,7 @@ use shaders::{
     agent_glow::AgentGlowShader, blur::BlurShaders, border::BorderShader,
     color::ColorConvertShader, flood::FloodShader, glazed::GlazedShader,
     lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader, shadow::ShadowShader,
-    sprite_blur::SpriteBlurShader, title_bar::TitleBarShader, warp::WarpShaders,
+    sprite_blur::SpriteBlurShader, title_bar::TitleBarShader, warp::WarpShaders, wave::WaveShader,
 };
 
 use crownpositor_gpu::RenderInitError;
@@ -33,6 +33,7 @@ pub fn compile_shaders(renderer: &mut GlesRenderer) -> Result<(), RenderInitErro
         ShadowShader,
         WarpShaders,
         SpriteBlurShader,
+        WaveShader,
         LockGlyphShader,
         FloodShader,
         TitleBarShader,

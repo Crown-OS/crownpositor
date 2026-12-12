@@ -52,6 +52,19 @@ pub(super) fn agent_view_elements<R, D>(
         (false, false) => ButtonLook::Rest,
     };
     button_elements::<R, D>(elements, renderer, area, scale, style, &frame, look);
+    if let Some(progress) = view.wave_progress()
+        && let Some(wave) = decorator.wave(
+            renderer,
+            crownpositor_effects::rendering::wave::WaveRequest {
+                area,
+                origin: (area.size.w / 2, area.size.h / 2).into(),
+                progress,
+                accent: Some(frame.color),
+            },
+        )
+    {
+        elements.push(CrownElement::Tile(Wrap::from(wave)));
+    }
     glow_element(
         elements,
         renderer,
@@ -110,7 +123,7 @@ pub(super) fn control_glow_elements<R, D>(
     );
 }
 
-fn output_area(monitor: &Monitor, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+pub(super) fn output_area(monitor: &Monitor, scale: Scale<f64>) -> Rectangle<i32, Physical> {
     Rectangle::from_size(
         monitor
             .geometry()
