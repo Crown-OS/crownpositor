@@ -88,16 +88,12 @@ pub enum RenderInitError {
 }
 
 /// The scanout-buffer allocator, unified to `Buffer = Dmabuf`.
-///
-/// A closed enum rather than `Box<dyn Allocator>` for the same reason
-/// [`BackendState`] is one: there are exactly two, the render path wants a
-/// concrete type, and a trait object would only launder that through `dyn`.
-///
-/// [`BackendState`]: crate::state::BackendState
+/// Box the much larger Vulkan allocator once per output to keep the GBM
+/// path small without dynamic dispatch on each buffer allocation.
 #[derive(Debug)]
 pub enum CrownAllocator {
     Gbm(DmabufAllocator<GbmAllocator<DrmDeviceFd>>),
-    Vulkan(DmabufAllocator<VulkanAllocator>),
+    Vulkan(Box<DmabufAllocator<VulkanAllocator>>),
 }
 
 impl CrownAllocator {

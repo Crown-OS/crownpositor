@@ -422,10 +422,6 @@ impl Shell {
         &self.monitors
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.monitors.is_empty()
-    }
-
     pub fn monitor(&self, output: &Output) -> Option<&Monitor> {
         let id = output_id(output);
         self.monitors.iter().find(|monitor| monitor.id() == id)
@@ -592,7 +588,6 @@ impl Shell {
             scale: output.current_scale(),
             transform: descriptor.native_transform,
             position: (0, 0).into(),
-            refresh_interval: descriptor.refresh_interval,
             default_mode: None,
             edid: descriptor.edid.clone(),
             vrr: config::Vrr::OnDemand,
@@ -818,6 +813,7 @@ impl Shell {
 
     // ---- windows ----
 
+    #[cfg(test)]
     pub fn default_mode(&self) -> WorkspaceMode {
         self.default_mode
     }
@@ -1819,11 +1815,6 @@ impl Shell {
         let now = Instant::now();
         self.transactions
             .retain(|transaction| !transaction.is_empty() && !transaction.expired(now));
-    }
-
-    /// Whether every window has adopted the size it was last given.
-    pub fn settled(&self) -> bool {
-        self.transactions.is_empty()
     }
 
     /// Whether the desktop is hidden and deaf to input, by either lock.

@@ -155,8 +155,7 @@ fn render_single(
     scene: &mut Scene<'_>,
     capture: &mut CaptureState,
 ) -> anyhow::Result<Vec<usize>> {
-    // A hardcoded age of 0 makes every frame a full repaint.
-    let age = winit.backend.buffer_age().unwrap_or(0);
+    let age = winit.window_buffer_age;
     let Some(viewport) = winit.viewports.first_mut() else {
         return Ok(Vec::new());
     };
@@ -174,10 +173,7 @@ fn render_single(
                 .damage
                 .cloned()
         };
-        winit
-            .backend
-            .submit(damage.as_deref())
-            .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
+        submit_window(winit, damage)?;
         return Ok(Vec::new());
     }
     let damage = {
@@ -198,10 +194,7 @@ fn render_single(
         }
         damage
     };
-    winit
-        .backend
-        .submit(damage.as_deref())
-        .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
+    submit_window(winit, damage)?;
     Ok(vec![0])
 }
 
@@ -267,14 +260,20 @@ fn render_split(
             _ => composite(0)?,
         }
     };
+    submit_window(winit, damage)?;
+    Ok(drawn)
+}
+
+/// Query EGL only while the window surface is current. Before the first
+/// bind, and after drawing offscreen, querying age can fail with BAD_SURFACE.
+fn submit_window(winit: &mut WinitState, damage: Damage) -> anyhow::Result<()> {
+    winit.window_buffer_age = 0;
     winit
         .backend
         .submit(damage.as_deref())
         .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
-    // Read now, while the swap left the surface current: drawing the
-    // viewports into their textures next frame makes it not current.
     winit.window_buffer_age = winit.backend.buffer_age().unwrap_or(0);
-    Ok(drawn)
+    Ok(())
 }
 
 /// Draws a viewport into its texture. Returns whether anything changed.

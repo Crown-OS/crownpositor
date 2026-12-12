@@ -250,6 +250,7 @@ impl Menus {
     }
 
     /// Backs out one level, closing the menu entirely at the top.
+    #[cfg(test)]
     pub fn ascend(&mut self) -> bool {
         let Some(open) = &mut self.open else {
             return false;

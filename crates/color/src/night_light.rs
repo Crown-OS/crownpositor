@@ -7,10 +7,9 @@
 //!
 //! This module is the arithmetic alone — it names no output and no backend.
 //! Each output's values live in [`OutputColor`], and programming the result
-//! is [`State::apply_output_color`].
+//! is `State::apply_output_color`.
 //!
 //! [`OutputColor`]: super::output::OutputColor
-//! [`State::apply_output_color`]: crate::state::State::apply_output_color
 
 use config::Display;
 use protocols::gamma_control::GammaRamps;

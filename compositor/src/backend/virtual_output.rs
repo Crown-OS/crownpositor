@@ -135,7 +135,6 @@ impl State {
                 preferred: Some(current),
                 current,
                 native_transform: Transform::Normal,
-                refresh_interval: Some(refresh_interval(mode)),
                 serial: None,
                 edid: None,
                 presence,

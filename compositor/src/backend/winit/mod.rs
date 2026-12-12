@@ -42,8 +42,8 @@ pub struct WinitState {
     window_size: Size<i32, Physical>,
     /// The age of the window's next buffer, read after the last swap.
     window_buffer_age: usize,
-    pub dmabuf_global: DmabufGlobal,
-    pub dmabuf_feedback: Option<DmabufFeedback>,
+    _dmabuf_global: DmabufGlobal,
+    _dmabuf_feedback: Option<DmabufFeedback>,
 }
 
 impl WinitState {
@@ -133,8 +133,8 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
         window_damage_tracker: window_damage_tracker(window_size),
         window_size,
         window_buffer_age: 0,
-        dmabuf_global,
-        dmabuf_feedback,
+        _dmabuf_global: dmabuf_global,
+        _dmabuf_feedback: dmabuf_feedback,
     }));
     bring_up_all(state);
     if let Some(first) = state
@@ -184,6 +184,7 @@ fn resize(state: &mut State, size: Size<i32, Physical>) {
         return;
     }
     winit.window_size = size;
+    winit.window_buffer_age = 0;
     winit.window_damage_tracker = window_damage_tracker(size);
     let rects = split_window(size, winit.viewports.len());
     let mut resized = Vec::new();

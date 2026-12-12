@@ -31,7 +31,22 @@ impl Preference {
     }
 }
 
-/// Where an output is in its redraw cycle. See the module docs for the map.
+/// Only a submitted frame can be completed by the driver. A failure needs
+/// another attempt even if the scene becomes idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderOutcome {
+    Submitted,
+    NoDamage,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationEvent {
+    VBlank,
+    Estimated,
+}
+
+/// Where an output is in its redraw cycle.
 #[derive(Debug, Default)]
 pub enum RedrawState {
     /// Nothing scheduled; the next `queue_redraw` starts a frame.
@@ -69,6 +84,24 @@ impl RedrawState {
         }
     }
 
+    /// Consume exactly one matching completion. Stale events cannot discard
+    /// a newer redraw or acknowledge a frame from a different source.
+    #[must_use]
+    pub fn presented(&mut self, event: PresentationEvent, needs_frame: bool) -> bool {
+        let deferred = match (&*self, event) {
+            (Self::WaitingForVBlank { redraw_needed }, PresentationEvent::VBlank) => *redraw_needed,
+            (Self::WaitingForEstimatedVBlank(_), PresentationEvent::Estimated) => false,
+            (Self::WaitingForEstimatedVBlankAndQueued(_), PresentationEvent::Estimated) => true,
+            _ => return false,
+        };
+        *self = if deferred || needs_frame {
+            Self::Queued
+        } else {
+            Self::Idle
+        };
+        true
+    }
+
     pub fn awaiting_flip(&self) -> bool {
         matches!(self, Self::WaitingForVBlank { .. })
     }
@@ -87,8 +120,42 @@ mod tests {
     use super::*;
     #[test]
     fn late_flip_does_not_consume_a_recovery_redraw() {
-        assert!(!super::RedrawState::Queued.awaiting_flip());
-        assert!(!super::RedrawState::Idle.awaiting_flip());
+        let mut state = RedrawState::Queued;
+        assert!(!state.presented(PresentationEvent::VBlank, false));
+        assert!(state.is_queued());
+    }
+
+    #[test]
+    fn only_a_matching_completion_releases_a_pending_frame() {
+        let mut state = RedrawState::WaitingForVBlank {
+            redraw_needed: false,
+        }
+        .queue();
+        assert!(!state.presented(PresentationEvent::Estimated, true));
+        assert!(state.awaiting_flip());
+        assert!(state.presented(PresentationEvent::VBlank, false));
+        assert!(state.is_queued());
+        assert!(!state.presented(PresentationEvent::VBlank, false));
+    }
+
+    #[test]
+    fn timer_preserves_deferred_work_and_retries_failed_frames() {
+        let event_loop = calloop::EventLoop::<()>::try_new().unwrap();
+        let token = event_loop
+            .handle()
+            .insert_source(calloop::timer::Timer::immediate(), |_, _, _| {
+                calloop::timer::TimeoutAction::Drop
+            })
+            .unwrap();
+        for (deferred, retry) in [(false, false), (true, false), (false, true)] {
+            let mut state = RedrawState::WaitingForEstimatedVBlank(token);
+            if deferred {
+                state = state.queue();
+            }
+            assert!(!state.presented(PresentationEvent::VBlank, true));
+            assert!(state.presented(PresentationEvent::Estimated, retry));
+            assert_eq!(state.is_queued(), deferred || retry);
+        }
     }
 
     #[test]

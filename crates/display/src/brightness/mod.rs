@@ -60,7 +60,7 @@ pub struct Brightness {
 
 impl Brightness {
     /// Starts the hardware worker; its outcomes come back to
-    /// [`State::receive_brightness`](crate::state::State::receive_brightness).
+    /// `State::receive_brightness`.
     pub fn start<State: 'static>(
         tasks: &TaskSender<State>,
         receive: fn(&mut State, Outcome),

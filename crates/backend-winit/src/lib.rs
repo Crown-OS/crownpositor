@@ -89,6 +89,13 @@ pub fn window_to_layout(
     Some(origin.to_f64() + (window_point - rect.loc).to_logical(scale))
 }
 
+pub fn mode_of(size: Size<i32, Physical>) -> Mode {
+    Mode {
+        size,
+        refresh: REFRESH_RATE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,11 +150,5 @@ mod tests {
             window_to_layout((499.0, 100.0).into(), rect, origin, 2.0),
             None
         );
-    }
-}
-pub fn mode_of(size: Size<i32, Physical>) -> Mode {
-    Mode {
-        size,
-        refresh: REFRESH_RATE,
     }
 }

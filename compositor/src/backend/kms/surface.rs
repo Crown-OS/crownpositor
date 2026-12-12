@@ -99,6 +99,7 @@ pub type SurfaceCompositor =
     DrmCompositor<CrownAllocator, DmabufExporter, OutputPresentationFeedback, DrmDeviceFd>;
 
 pub use crownpositor_backend::RedrawState;
+use crownpositor_backend::{PresentationEvent, RenderOutcome};
 
 /// One monitor the KMS backend is driving.
 pub struct Surface {
@@ -318,7 +319,6 @@ pub fn enable_head(
                 .map(|mode| smithay::output::Mode::from(*mode)),
             current: mode,
             native_transform: Transform::Normal,
-            refresh_interval,
             serial: head.edid.as_ref().and_then(|edid| edid.serial.clone()),
             edid: head.edid.clone(),
             presence: Presence::Shown,
@@ -771,8 +771,7 @@ fn render_surface(
         &elements,
     );
 
-    let mut submitted = false;
-    let mut failed = true;
+    let mut outcome = RenderOutcome::Failed;
     // A fullscreen client's buffer may be in a format the swapchain is not;
     // the plane only has to accept it.
     let flags = match fullscreen {
@@ -799,7 +798,7 @@ fn render_surface(
                     &result.states,
                 );
             }
-            failed = false;
+            let mut sync_failed = false;
             if result.needs_sync() {
                 // The swapchain buffer is still being written by the GPU;
                 // queueing it unfinished would tear.
@@ -807,11 +806,14 @@ fn render_surface(
                     && let Err(err) = element.sync.wait()
                 {
                     tracing::warn!(?err, "discarding unsynchronized frame");
-                    failed = true;
+                    sync_failed = true;
                 }
             }
 
-            if ready_to_submit(result.is_empty, failed) {
+            if result.is_empty && !sync_failed {
+                outcome = RenderOutcome::NoDamage;
+            }
+            if ready_to_submit(result.is_empty, sync_failed) {
                 let feedback =
                     present::take_presentation_feedbacks(shell, &surface.output, &result.states);
                 let shape = FrameShape {
@@ -833,7 +835,7 @@ fn render_surface(
                     PrimaryPlaneElement::Swapchain(_) => None,
                 };
 
-                let outcome = match (&game, surface.tearing.as_mut()) {
+                let flip = match (&game, surface.tearing.as_mut()) {
                     (Some(_), Some(tearing)) => tearing.try_flip(
                         surface.compositor.surface(),
                         shape,
@@ -842,15 +844,15 @@ fn render_surface(
                     ),
                     _ => FlipOutcome::Declined(feedback),
                 };
-                match outcome {
+                match flip {
                     FlipOutcome::Flipped => {
-                        submitted = true;
+                        outcome = RenderOutcome::Submitted;
                         capture.mark_output_damaged(&surface.output);
                     }
                     FlipOutcome::Declined(feedback) => {
                         match surface.compositor.queue_frame(feedback) {
                             Ok(()) => {
-                                submitted = true;
+                                outcome = RenderOutcome::Submitted;
                                 capture.mark_output_damaged(&surface.output);
                                 if let Some(tearing) = surface.tearing.as_mut() {
                                     let layout =
@@ -859,7 +861,6 @@ fn render_surface(
                                 }
                             }
                             Err(err) => {
-                                failed = true;
                                 tracing::warn!(%err, output = surface.output.name(), "failed to queue frame");
                             }
                         }
@@ -876,8 +877,7 @@ fn render_surface(
     tracing::trace!(
         output = surface.output.name(),
         ?route,
-        submitted,
-        failed,
+        ?outcome,
         prepare_us = started.elapsed().as_micros() as u64,
         late = surface.frame_clock.now() > target_presentation_time,
         "frame prepared"
@@ -886,7 +886,7 @@ fn render_surface(
     present::send_frame_callbacks(shell, &surface.output, &input.cursor, now);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
 
-    if submitted {
+    if outcome == RenderOutcome::Submitted {
         surface.locked_frame_in_flight = Some(shell.is_locked());
         // The real vblank takes over: it anchors the frame clock and decides
         // whether another frame follows.
@@ -901,7 +901,7 @@ fn render_surface(
             .queued(surface.frame_clock.now(), &surface.output);
         arm_present_watch(&handle, surface, node, crtc);
     } else {
-        if failed {
+        if outcome == RenderOutcome::Failed {
             surface.route.failed(route);
             surface.compositor.reset_buffers();
             surface.retry_frame = true;
@@ -1079,26 +1079,15 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         return;
     };
 
-    match std::mem::take(&mut surface.redraw_state) {
-        // The token died with this firing.
-        RedrawState::WaitingForEstimatedVBlank(_) => {}
-        RedrawState::WaitingForEstimatedVBlankAndQueued(_) => {
-            surface.redraw_state = RedrawState::Queued;
-            return;
-        }
-        other => {
-            tracing::warn!(state = ?other, "estimated vblank in unexpected redraw state");
-            surface.redraw_state = other;
-            return;
-        }
-    }
-
-    if surface.retry_frame
+    let needs_frame = surface.retry_frame
         || shell.is_animating_on(&surface.output)
         || surface.commit_timers_waiting
-        || surface.vrr_gate.is_pending()
+        || surface.vrr_gate.is_pending();
+    if !surface
+        .redraw_state
+        .presented(PresentationEvent::Estimated, needs_frame)
     {
-        surface.redraw_state = RedrawState::Queued;
+        tracing::debug!(state = ?surface.redraw_state, "ignoring stale estimated vblank");
     }
 }
 
@@ -1121,7 +1110,13 @@ pub fn on_vblank(
     let Some(surface) = device.surfaces.get_mut(&crtc) else {
         return;
     };
-    if !surface.redraw_state.awaiting_flip() {
+    let needs_frame = shell.is_animating_on(&surface.output)
+        || surface.commit_timers_waiting
+        || surface.vrr_gate.is_pending();
+    if !surface
+        .redraw_state
+        .presented(PresentationEvent::VBlank, needs_frame)
+    {
         return;
     }
     surface
@@ -1190,25 +1185,6 @@ pub fn on_vblank(
             tearing.vsync_presented();
         }
         surface.frame_clock.presented(presentation_time);
-    }
-
-    let redraw_needed = match std::mem::take(&mut surface.redraw_state) {
-        RedrawState::WaitingForVBlank { redraw_needed } => redraw_needed,
-        other => {
-            // A late event for a flip that was given up as lost, or a
-            // spurious vblank from the driver. What is scheduled stays.
-            tracing::debug!(state = ?other, "vblank in unexpected redraw state");
-            surface.redraw_state = other;
-            return;
-        }
-    };
-
-    if redraw_needed
-        || shell.is_animating_on(&surface.output)
-        || surface.commit_timers_waiting
-        || surface.vrr_gate.is_pending()
-    {
-        surface.redraw_state = RedrawState::Queued;
     }
 }
 

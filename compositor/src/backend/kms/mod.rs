@@ -203,14 +203,14 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
     let primary_node = DrmNode::from_path(&primary_path)
         .with_context(|| format!("not a DRM node: {}", primary_path.display()))?;
     let primary_render_node = render_node_for(primary_node);
-    tracing::info!(node = %primary_node, render = %primary_render_node, ?api, "primary GPU selected");
+    tracing::info!(node = %primary_node, render = %primary_render_node, ?api, "initial primary GPU candidate");
 
     state.backend = BackendState::Kms(Box::new(KmsState {
         session,
         libinput: libinput.clone(),
         gpu_manager,
         registry: Default::default(),
-        force_primary: std::env::var_os("CROWN_RENDER_DEVICE").is_some(),
+        force_primary: false,
         api,
         vulkan,
         primary_node,
@@ -408,6 +408,7 @@ fn select_primary(state: &mut State) -> Result<(), KmsError> {
             break;
         };
         let device = &kms.devices[&node];
+        kms.force_primary = primary_gpu::requested_device() == Some(node);
         kms.primary_node = node;
         kms.primary_render_node = device.render_node;
         tracing::info!(%node, "selected a working primary renderer");

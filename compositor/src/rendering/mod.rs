@@ -1164,8 +1164,7 @@ pub(crate) fn backdrop_elements<R, D>(
             surface,
             fingerprint,
             effects,
-            alpha,
-            strength,
+            EffectOpacity { alpha, strength },
         );
         return;
     }
@@ -1195,6 +1194,11 @@ pub(crate) fn backdrop_elements<R, D>(
     }
 }
 
+struct EffectOpacity {
+    alpha: f32,
+    strength: f32,
+}
+
 /// The `crownos_background_effects` half of [`backdrop_elements`].
 ///
 /// Shadows first and glass after, the reverse of how they stack: a shadow is
@@ -1208,8 +1212,7 @@ fn surface_effect_elements<R, D>(
     surface: &WlSurface,
     fingerprint: u64,
     effects: blur::SurfaceEffects,
-    alpha: f32,
-    strength: f32,
+    EffectOpacity { alpha, strength }: EffectOpacity,
 ) where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Clone + 'static,

@@ -1,4 +1,4 @@
-//! Which GPU composites every output.
+//! Select the primary for default DMA-BUF feedback, offscreen work and copies.
 //!
 //! The order is: the GPU that `CROWN_RENDER_DEVICE` names, the GPU of a
 //! connected built-in panel, the GPU with the most connected monitors, and
@@ -32,9 +32,14 @@ pub struct GpuCandidate {
     pub boot: bool,
 }
 
-/// The GPU to composite on, from the GPUs of `seat`.
+/// An override pins rendering only while that device is actually usable.
+pub fn requested_device() -> Option<DrmNode> {
+    std::env::var_os(OVERRIDE_VARIABLE).and_then(|path| card_node(Path::new(&path)))
+}
+
+/// Candidate primary devices on this seat, in probe order.
 pub fn ranked(seat: &str) -> io::Result<Vec<PathBuf>> {
-    let named = std::env::var_os(OVERRIDE_VARIABLE).and_then(|path| card_node(Path::new(&path)));
+    let named = requested_device();
     let boot = udev::primary_gpu(seat)?;
     let candidates: Vec<GpuCandidate> = udev::all_gpus(seat)?
         .into_iter()

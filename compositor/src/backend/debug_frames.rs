@@ -46,6 +46,8 @@ use crate::{
     state::State,
 };
 
+type DamageRect = (i32, i32, i32, i32);
+
 struct Debug {
     dir: PathBuf,
     frame: u32,
@@ -58,7 +60,7 @@ struct Debug {
     /// Renders so far, which script steps are timed by under
     /// `CROWN_DEBUG_BY_FRAME`.
     renders: u32,
-    pending: Option<(Vec<(i32, i32, i32, i32)>, usize)>,
+    pending: Option<(Vec<DamageRect>, usize)>,
     grabbed: Option<GlesTexture>,
     /// `CROWN_DEBUG_SHADOW`: the incremental frame rendered offscreen into
     /// two buffers of known age, so a window's flaky EGL buffer age cannot
@@ -260,7 +262,7 @@ fn write_ppm(path: &PathBuf, pixels: &[u8], size: Size<i32, BufferCoords>, flipp
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     for row in 0..h {
         let row = if flipped { h - 1 - row } else { row };
-        for px in pixels[row * w * 4..(row + 1) * w * 4].chunks_exact(4) {
+        for px in pixels[row * w * 4..(row + 1) * w * 4].as_chunks::<4>().0 {
             out.extend_from_slice(&px[..3]);
         }
     }
@@ -314,22 +316,20 @@ pub fn grab(
     });
 }
 
-pub fn compare(
-    state_parts: (
-        &crate::shell::Shell,
-        &mut crate::rendering::cursor::Cursor,
-        smithay::utils::Point<f64, smithay::utils::Logical>,
-        &config::Appearance,
-        &config::GlassSettings,
-        &mut crate::rendering::decoration::TextRenderer,
-        Option<(
-            crate::utils::id::WindowId,
-            crate::shell::decoration::Control,
-        )>,
-    ),
-    renderer: &mut GlesRenderer,
-    output: &Output,
-) -> bool {
+type SceneParts<'a> = (
+    &'a crate::shell::Shell,
+    &'a mut crate::rendering::cursor::Cursor,
+    smithay::utils::Point<f64, smithay::utils::Logical>,
+    &'a config::Appearance,
+    &'a config::GlassSettings,
+    &'a mut crate::rendering::decoration::TextRenderer,
+    Option<(
+        crate::utils::id::WindowId,
+        crate::shell::decoration::Control,
+    )>,
+);
+
+pub fn compare(state_parts: SceneParts<'_>, renderer: &mut GlesRenderer, output: &Output) -> bool {
     DEBUG.with_borrow_mut(|harness| {
         let Some(harness) = harness else { return false };
         let Some((damage_summary, age)) = harness.pending.take() else {

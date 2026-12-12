@@ -18,6 +18,7 @@ mod dispatch;
 mod display;
 mod dmem;
 pub mod driven_seat;
+mod frame;
 pub mod guest_seats;
 mod idle;
 mod input;

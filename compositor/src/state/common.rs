@@ -2,7 +2,6 @@ use std::{ffi::OsString, time::Instant};
 
 use anyhow::Context;
 use calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
-use parking_lot::Once;
 use smithay::{
     reexports::wayland_server::{Display, DisplayHandle},
     wayland::socket::ListeningSocketSource,
@@ -27,8 +26,6 @@ pub struct CommonState {
     /// Volume, brightness and media keys, applied off the compositor thread.
     pub controls: Controls,
     pub exit: Exit,
-
-    pub ready: Once,
 }
 
 impl CommonState {
@@ -50,7 +47,6 @@ impl CommonState {
             tasks,
             controls,
             exit: Exit::default(),
-            ready: Once::new(),
         })
     }
 

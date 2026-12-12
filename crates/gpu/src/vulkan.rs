@@ -2,7 +2,7 @@
 //!
 //! On smithay 0.7 this means *allocation*: scanout buffers come out of a
 //! [`VulkanAllocator`] as dmabufs and are drawn into by GLES3 through EGL
-//! import (see [`crate::backend::render`] for why). Everything Vulkan-specific
+//! import. Everything Vulkan-specific
 //! is contained here so a future Vulkan renderer replaces this file's callers,
 //! not its callers' callers.
 //!

@@ -169,7 +169,7 @@ impl TextRenderer {
         // tiny-skia is premultiplied R, G, B, A; `Argb8888` little-endian is
         // B, G, R, A in memory.
         let mut pixels = pixmap.take();
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
 

@@ -43,7 +43,9 @@ mod tests {
 
     use super::*;
 
-    fn region(rects: &[(RectangleKind, (i32, i32, i32, i32))]) -> RegionAttributes {
+    type RegionRect = (RectangleKind, (i32, i32, i32, i32));
+
+    fn region(rects: &[RegionRect]) -> RegionAttributes {
         RegionAttributes {
             rects: rects
                 .iter()

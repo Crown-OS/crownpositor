@@ -3,9 +3,8 @@
 //! Only floating windows are framed — a tiled one fills the slot the layout
 //! gave it, and a titlebar there would be a row of pixels the user cannot use
 //! for anything. The predicate lives on the tile itself
-//! ([`Tile::is_decorated`]), and everything here just draws what it decides.
+//! (`Tile::is_decorated`), and everything here just draws what it decides.
 //!
-//! [`Tile::is_decorated`]: crate::shell::tile::Tile::is_decorated
 
 pub mod agent_glow;
 mod glyphs;

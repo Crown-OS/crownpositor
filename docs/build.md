@@ -1,6 +1,6 @@
 # Building the compositor workspace
 
-Use stable Rust with rustfmt and Clippy. Keep these checkouts in the same
+Use stable Rust with rustfmt and Clippy, plus Python 3.9 or newer. Keep these checkouts in the same
 parent directory. The revisions below identify the source used for the
 workspace split, with Smithay pinned by Cargo.lock.
 
@@ -18,8 +18,9 @@ for libseat, libinput, libdrm, GBM, EGL, libudev, libxkbcommon, Wayland,
 pixman, systemd and PAM. From the crownpositor directory, run
 
 ```sh
-cargo fmt --all -- --check
-cargo check --workspace --locked
+cargo fmt --check
+python3 scripts/check-workspace.py
+cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
@@ -28,11 +29,24 @@ cargo build --workspace --release --locked
 The nested tests are opt-in. With a host Wayland display, run
 
 ```sh
-cargo build -p compositor --examples
+cargo build -p compositor --bin compositor --example multi_monitor_probe
 cargo test -p compositor --test nested_multi_monitor -- --ignored --test-threads=1
+python3 scripts/check-frames.py
 ```
 
-For hardware measurements, record the commit, GPU and driver versions,
+The frame check launches a private nested compositor and two windows. It
+opens and closes the overview and switches workspaces over 60 fixed steps.
+It compares each emitted incremental image with a full repaint. Steps with
+no damage produce no pair. Set `LIBGL_ALWAYS_SOFTWARE=1` to exercise Mesa's
+software renderer. Use a small host resolution for this check since it saves
+pairs of uncompressed RGB images in a temporary directory.
+
+The full workspace suite also exercises PAM. The lockscreen worker fixture
+assumes that PAM rejects requests to an unconfigured service. Check the host
+test environment if that assertion fails.
+
+See the [subsystem map and hardware matrix](architecture.md) for the
+expected behavior of each route. For hardware measurements, record the commit, GPU and driver versions,
 connector layout, refresh rates, VRR state, allocator and render device.
 Compare identical idle, animation, capture and fullscreen workloads before
 and after the split. Collect p95 frame preparation time and missed vblanks

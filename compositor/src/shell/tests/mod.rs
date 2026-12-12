@@ -120,7 +120,6 @@ impl Fixture {
                 preferred: Some(mode),
                 current: mode,
                 native_transform: Transform::Normal,
-                refresh_interval: None,
                 serial: head.serial.map(str::to_owned),
                 edid: None,
                 presence: head.presence,

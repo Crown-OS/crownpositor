@@ -56,7 +56,6 @@ anyhow = { workspace = true }
 getrandom = "0.3"
 thiserror = { workspace = true }
 calloop = { workspace = true }
-parking_lot = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 smithay-drm-extras = { workspace = true }

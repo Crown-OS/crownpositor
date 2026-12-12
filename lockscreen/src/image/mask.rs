@@ -86,7 +86,7 @@ pub fn subject(background: &Pixmap, mask: &Mask) -> Pixmap {
     let row_bytes = columns.len() * 4;
     for (row, pixels) in subject.data_mut().chunks_exact_mut(row_bytes).enumerate() {
         let y = into_mask(row as f32, origin[1]);
-        for (pixel, &x) in pixels.chunks_exact_mut(4).zip(&columns) {
+        for (pixel, &x) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
             let kept = mask.sample(x, y) / 255.0;
             for channel in pixel {
                 *channel = (f32::from(*channel) * kept).round() as u8;

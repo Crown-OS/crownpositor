@@ -301,10 +301,12 @@ where
     decorator.decorate(renderer, cropped, geometry, [0.0; 4])
 }
 
+#[cfg(test)]
 /// Draws windows as they are. What a renderer without custom shaders uses.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PassThrough;
 
+#[cfg(test)]
 impl<R> TileDecorator<R> for PassThrough
 where
     R: Renderer + ImportAll,

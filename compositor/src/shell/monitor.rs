@@ -62,7 +62,6 @@ pub struct OutputDescriptor {
     pub current: Mode,
     /// Winit needs `Flipped180`; DRM passes the panel's native orientation.
     pub native_transform: Transform,
-    pub refresh_interval: Option<Duration>,
     pub serial: Option<String>,
     /// Present on KMS when the panel returned a parsable EDID. Carries the
     /// colorimetry and HDR capability that colour management needs, and the
@@ -96,7 +95,6 @@ pub struct OutputConfig {
     pub scale: Scale,
     pub transform: Transform,
     pub position: smithay::utils::Point<i32, Logical>,
-    pub refresh_interval: Option<Duration>,
     /// Overrides the compositor-wide default for workspaces created here.
     pub default_mode: Option<WorkspaceMode>,
     /// What the panel said about itself. See [`OutputDescriptor::edid`].
@@ -814,6 +812,7 @@ impl Monitor {
         true
     }
 
+    #[cfg(test)]
     pub fn default_mode(&self) -> WorkspaceMode {
         self.default_mode
     }
@@ -989,7 +988,6 @@ mod tests {
                 scale: Scale::Integer(1),
                 transform: Transform::Normal,
                 position: (0, 0).into(),
-                refresh_interval: None,
                 default_mode: None,
                 edid: None,
                 vrr: Vrr::OnDemand,

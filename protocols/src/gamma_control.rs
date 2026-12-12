@@ -303,8 +303,11 @@ fn read_ramps(fd: &OwnedFd, size: usize) -> Result<GammaRamps, RampError> {
         .map_err(|_| RampError::Unreadable)?;
 
     let mut channels = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_ne_bytes)
         .collect::<Vec<u16>>();
     let blue = channels.split_off(size * 2);
     let green = channels.split_off(size);

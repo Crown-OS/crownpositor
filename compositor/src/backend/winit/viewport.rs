@@ -5,8 +5,6 @@
 //! `CROWN_NESTED_NAMES=eDP-1,HDMI-A-1` gives them connector names instead,
 //! and `CROWN_NESTED_EDID` an identity (see [`super::edid`]).
 
-use std::time::Duration;
-
 use smithay::{
     backend::renderer::{
         damage::OutputDamageTracker, element::texture::TextureRenderBuffer, gles::GlesTexture,
@@ -25,7 +23,7 @@ use crate::{
     state::DisabledHead,
 };
 
-use crownpositor_backend_winit::{REFRESH_RATE, window_to_layout};
+use crownpositor_backend_winit::window_to_layout;
 pub use crownpositor_backend_winit::{mode_of, split_window, viewport_names};
 /// Whether the shell has the viewport's output, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,9 +148,6 @@ pub fn descriptor(
         preferred: Some(mode),
         current: mode,
         native_transform: transform,
-        refresh_interval: Some(Duration::from_nanos(
-            1_000_000_000_000 / REFRESH_RATE as u64,
-        )),
         serial: edid.serial.clone(),
         edid: Some(edid.info()),
         presence: Presence::Shown,

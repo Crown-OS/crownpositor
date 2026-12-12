@@ -189,7 +189,7 @@ fn match_connectors(
     }
 
     for connector in 0..candidates.len() {
-        if owner.iter().any(|owner| *owner == Some(connector)) {
+        if owner.contains(&Some(connector)) {
             continue;
         }
         let mut visited = vec![false; crtcs];
@@ -227,6 +227,21 @@ fn augment(
         }
     }
     false
+}
+
+/// A CRTC that could drive `connector` and is not already in use.
+///
+/// Used when granting a DRM lease: the client needs a CRTC of its own, and it
+/// must be one the compositor is not about to hand to a monitor.
+pub fn free_for(
+    drm: &DrmDevice,
+    connector: connector::Handle,
+    taken: &HashSet<crtc::Handle>,
+) -> Option<crtc::Handle> {
+    let resources = drm.resource_handles().ok()?;
+    possible_crtcs(drm, &resources, connector)
+        .into_iter()
+        .find(|crtc| !taken.contains(crtc))
 }
 
 #[cfg(test)]
@@ -302,19 +317,4 @@ mod tests {
     fn nothing_wanted_assigns_nothing() {
         assert_eq!(matched(&[], 4), Ok(Vec::new()));
     }
-}
-
-/// A CRTC that could drive `connector` and is not already in use.
-///
-/// Used when granting a DRM lease: the client needs a CRTC of its own, and it
-/// must be one the compositor is not about to hand to a monitor.
-pub fn free_for(
-    drm: &DrmDevice,
-    connector: connector::Handle,
-    taken: &HashSet<crtc::Handle>,
-) -> Option<crtc::Handle> {
-    let resources = drm.resource_handles().ok()?;
-    possible_crtcs(drm, &resources, connector)
-        .into_iter()
-        .find(|crtc| !taken.contains(crtc))
 }

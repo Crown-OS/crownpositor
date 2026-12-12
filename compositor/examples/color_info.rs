@@ -49,8 +49,10 @@ fn main() {
         .bind(&qh, version..=version, ())
         .expect("the compositor does not implement wp_color_management_v1 at that version");
 
-    let mut app = App::default();
-    app.output = globals.bind(&qh, 1..=4, ()).ok();
+    let mut app = App {
+        output: globals.bind(&qh, 1..=4, ()).ok(),
+        ..App::default()
+    };
 
     while !app.done {
         queue.blocking_dispatch(&mut app).expect("dispatch failed");
