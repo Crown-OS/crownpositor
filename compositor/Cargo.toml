@@ -24,6 +24,10 @@ features = [
 ]
 
 [dependencies]
+crownpositor-backend-winit = { path = "../crates/backend-winit" }
+crownpositor-backend-kms = { path = "../crates/backend-kms" }
+crownpositor-backend = { path = "../crates/backend" }
+crownpositor-gpu = { path = "../crates/gpu" }
 crownpositor-shell = { path = "../crates/shell" }
 crownpositor-animation = { path = "../crates/animation" }
 crownpositor-layout = { path = "../crates/layout" }

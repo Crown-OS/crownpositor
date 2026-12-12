@@ -9,7 +9,7 @@ use smithay::{
     },
 };
 
-use crate::backend::kms::props::property_handle;
+use crate::props::property_handle;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AsyncCaps {

@@ -15,7 +15,7 @@ use smithay::backend::{
     vulkan::{Instance, PhysicalDevice, version::Version},
 };
 
-use crate::backend::render::RenderInitError;
+use crate::RenderInitError;
 
 /// A live Vulkan instance, created once per session and shared by every
 /// GPU's allocator.

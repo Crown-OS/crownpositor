@@ -1,6 +1,10 @@
 [workspace]
 members = [
   "compositor",
+  "crates/backend-winit",
+  "crates/backend-kms",
+  "crates/backend",
+  "crates/gpu",
   "crates/shell",
   "crates/animation",
   "crates/layout",
@@ -18,6 +22,10 @@ members = [
 # from picking the compositor. `cargo test --workspace` still covers depthcut.
 default-members = [
   "compositor",
+  "crates/backend-winit",
+  "crates/backend-kms",
+  "crates/backend",
+  "crates/gpu",
   "crates/shell",
   "crates/animation",
   "crates/layout",

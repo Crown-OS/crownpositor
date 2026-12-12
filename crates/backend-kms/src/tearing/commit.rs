@@ -13,7 +13,7 @@ use smithay::{
     },
 };
 
-use crate::backend::kms::tearing::caps::AsyncCaps;
+use crate::tearing::caps::AsyncCaps;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FlipError {

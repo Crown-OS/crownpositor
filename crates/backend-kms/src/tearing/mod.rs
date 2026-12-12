@@ -26,7 +26,7 @@ use smithay::{
 
 pub use eligibility::{BufferLayout, FrameShape};
 
-use crate::backend::kms::tearing::{
+use crate::tearing::{
     caps::AsyncCaps,
     commit::{FlipError, flip_async},
     eligibility::may_flip_async,

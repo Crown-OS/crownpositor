@@ -8,7 +8,7 @@
 
 use crownos_config::schema::output_identity;
 
-use crate::utils::edid::EdidInfo;
+use crownpositor_core::edid::EdidInfo;
 
 const EDID_VARIABLE: &str = "CROWN_NESTED_EDID";
 const MAKE: &str = "Crownpositor";

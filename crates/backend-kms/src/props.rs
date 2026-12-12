@@ -13,7 +13,7 @@ use smithay::reexports::drm::control::{
     property::{self, Value, ValueType},
 };
 
-use crate::utils::edid::{self, EdidInfo};
+use crownpositor_core::edid::{self, EdidInfo};
 
 /// A property's type and current raw value, found by name.
 ///

@@ -15,12 +15,13 @@ use calloop::{
 use smithay::backend::{
     allocator::gbm::GbmDevice,
     drm::{DrmDeviceFd, DrmNode},
+    renderer::ImportDma,
 };
 
 use crate::{
     backend::{
         kms::{KmsError, KmsState},
-        render::KmsGpuManager,
+        render::{CrownRenderer, KmsGpuManager},
     },
     state::State,
 };
@@ -29,79 +30,13 @@ use crate::{
 /// rebuild, does not tear the renderer down in between.
 const LINGER: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub enum RendererState<Token> {
-    #[default]
-    Detached,
-    Attached,
-    /// Attached, and released when the timer `Token` fires.
-    Releasing(Token),
-}
-
-/// What attaching a renderer has to do.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Attach<Token> {
-    Create,
-    AlreadyAttached,
-    /// The renderer is still there; only the pending release goes.
-    CancelRelease(Token),
-}
-
-impl<Token> RendererState<Token> {
-    /// Marks the renderer attached. After [`Attach::Create`], the caller
-    /// sets the state back with [`Self::failed_to_attach`] when it could
-    /// not make one.
-    pub fn attach(&mut self) -> Attach<Token> {
-        match std::mem::replace(self, Self::Attached) {
-            Self::Detached => Attach::Create,
-            Self::Attached => Attach::AlreadyAttached,
-            Self::Releasing(token) => Attach::CancelRelease(token),
-        }
-    }
-
-    pub fn failed_to_attach(&mut self) {
-        *self = Self::Detached;
-    }
-
-    /// Whether to start the release timer: a renderer is attached, no head
-    /// of the GPU is lit, and the GPU is not the primary.
-    pub fn should_release(&self, is_primary: bool, lit_heads: usize) -> bool {
-        !is_primary && lit_heads == 0 && matches!(self, Self::Attached)
-    }
-
-    pub fn release_after(&mut self, token: Token) {
-        *self = Self::Releasing(token);
-    }
-
-    /// The release timer fired. Returns whether to drop the renderer now.
-    pub fn timer_fired(&mut self, lit_heads: usize) -> bool {
-        match self {
-            Self::Releasing(_) if lit_heads == 0 => {
-                *self = Self::Detached;
-                true
-            }
-            Self::Releasing(_) => {
-                *self = Self::Attached;
-                false
-            }
-            Self::Detached | Self::Attached => false,
-        }
-    }
-
-    /// The GPU is going away. Returns the pending release to cancel, and
-    /// whether a renderer is attached.
-    pub fn detach_for_removal(&mut self) -> (Option<Token>, bool) {
-        match std::mem::take(self) {
-            Self::Detached => (None, false),
-            Self::Attached => (None, true),
-            Self::Releasing(token) => (Some(token), true),
-        }
-    }
-}
+use crownpositor_gpu::lifecycle::Attach;
+pub use crownpositor_gpu::lifecycle::RendererState;
 
 /// Makes a GBM device on `fd` and the EGL display for `render_node`.
 pub fn create_renderer(
     gpu_manager: &mut KmsGpuManager,
+    registry: &mut crownpositor_gpu::registry::GpuRegistry,
     fd: DrmDeviceFd,
     node: DrmNode,
     render_node: DrmNode,
@@ -114,6 +49,22 @@ pub fn create_renderer(
         .as_mut()
         .add_node(render_node, gbm.clone())
         .map_err(|err| KmsError::AddNode(err, render_node))?;
+    // Registration creates an EGL display. Force enumeration now to test
+    // context creation and roll back a failed registration before retrying.
+    match gpu_manager.single_renderer(&render_node) {
+        Ok(mut renderer) => {
+            registry.attach(render_node, renderer.dmabuf_formats());
+            if let Err(err) = renderer.compile_shaders() {
+                tracing::warn!(%node,%err,"optional effects unavailable");
+            }
+        }
+        Err(err) => {
+            let message = err.to_string();
+            gpu_manager.as_mut().remove_node(&render_node);
+            let _ = gpu_manager.invalidate_caches();
+            return Err(KmsError::GpuManager(message));
+        }
+    }
     Ok(gbm)
 }
 
@@ -137,7 +88,13 @@ impl KmsState {
             }
         }
         let fd = device.drm.device_fd().clone();
-        match create_renderer(&mut self.gpu_manager, fd, node, device.render_node) {
+        match create_renderer(
+            &mut self.gpu_manager,
+            &mut self.registry,
+            fd,
+            node,
+            device.render_node,
+        ) {
             Ok(gbm) => {
                 tracing::info!(%node, render_node = %device.render_node, "renderer attached");
                 device.gbm = Some(gbm);
@@ -178,6 +135,13 @@ pub fn release_when_idle(state: &mut State, node: DrmNode) {
     }
     let timer = Timer::from_duration(LINGER);
     match handle.insert_source(timer, move |_, _, state| {
+        if state.backend.kms().is_some_and(|kms| {
+            kms.devices
+                .get(&node)
+                .is_some_and(|device| kms.registry.has_imports(device.render_node))
+        }) {
+            return TimeoutAction::ToDuration(LINGER);
+        }
         release_renderer(state, node);
         TimeoutAction::Drop
     }) {
@@ -196,79 +160,18 @@ fn release_renderer(state: &mut State, node: DrmNode) {
     if !device.renderer.timer_fired(device.surfaces.len()) {
         return;
     }
-    kms.gpu_manager.as_mut().remove_node(&device.render_node);
+    let render_node = device.render_node;
     device.gbm = None;
+    detach(kms, render_node);
     tracing::info!(%node, "renderer released; the GPU has no lit head");
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    type FakeToken = u32;
-
-    fn attached() -> RendererState<FakeToken> {
-        let mut state = RendererState::default();
-        assert_eq!(state.attach(), Attach::Create);
-        state
-    }
-
-    #[test]
-    fn the_first_head_creates_the_renderer_and_the_next_reuses_it() {
-        let mut state = attached();
-        assert_eq!(state, RendererState::Attached);
-        assert_eq!(state.attach(), Attach::AlreadyAttached);
-    }
-
-    #[test]
-    fn a_failed_attach_leaves_the_gpu_detached() {
-        let mut state = attached();
-        state.failed_to_attach();
-        assert_eq!(state, RendererState::Detached);
-        assert_eq!(state.attach(), Attach::Create);
-    }
-
-    #[test]
-    fn the_last_head_going_off_starts_the_release_on_a_secondary_gpu_only() {
-        let state = attached();
-        assert!(state.should_release(false, 0));
-        assert!(!state.should_release(false, 1));
-        assert!(!state.should_release(true, 0));
-        assert!(!RendererState::<FakeToken>::Detached.should_release(false, 0));
-    }
-
-    #[test]
-    fn the_timer_releases_a_gpu_that_stayed_idle() {
-        let mut state = attached();
-        state.release_after(7);
-        assert!(state.timer_fired(0));
-        assert_eq!(state, RendererState::Detached);
-        assert!(!state.timer_fired(0));
-    }
-
-    #[test]
-    fn lighting_a_head_while_the_release_is_pending_cancels_it() {
-        let mut state = attached();
-        state.release_after(7);
-        assert_eq!(state.attach(), Attach::CancelRelease(7));
-        assert_eq!(state, RendererState::Attached);
-        assert!(!state.timer_fired(0));
-    }
-
-    #[test]
-    fn a_timer_that_finds_a_lit_head_keeps_the_renderer() {
-        let mut state = attached();
-        state.release_after(7);
-        assert!(!state.timer_fired(1));
-        assert_eq!(state, RendererState::Attached);
-    }
-
-    #[test]
-    fn removing_the_gpu_cancels_a_pending_release() {
-        let mut state = attached();
-        state.release_after(7);
-        assert_eq!(state.detach_for_removal(), (Some(7), true));
-        assert_eq!(state.detach_for_removal(), (None, false));
-        assert_eq!(attached().detach_for_removal(), (None, true));
+pub fn detach(kms: &mut KmsState, node: DrmNode) {
+    kms.registry.detach(node);
+    kms.gpu_manager.as_mut().remove_node(&node);
+    // Forces Smithay to re-enumerate before the fd is returned to libseat.
+    // This also discards cached DMA-BUF transfers involving the old node.
+    if let Err(err) = kms.gpu_manager.invalidate_caches() {
+        tracing::warn!(%node,%err,"GPU cache invalidation failed");
     }
 }

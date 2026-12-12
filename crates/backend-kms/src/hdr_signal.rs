@@ -8,7 +8,7 @@ use smithay::reexports::drm::control::{
 };
 
 use super::props::{find, property_handle};
-use crate::utils::edid::EdidInfo;
+use crownpositor_core::edid::EdidInfo;
 
 /// The cd/m² SDR white maps to on an HDR output, when the output setting
 /// names none. BT.2408 says 203.

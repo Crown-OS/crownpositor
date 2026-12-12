@@ -33,7 +33,7 @@ pub struct GpuCandidate {
 }
 
 /// The GPU to composite on, from the GPUs of `seat`.
-pub fn primary_gpu(seat: &str) -> io::Result<Option<PathBuf>> {
+pub fn ranked(seat: &str) -> io::Result<Vec<PathBuf>> {
     let named = std::env::var_os(OVERRIDE_VARIABLE).and_then(|path| card_node(Path::new(&path)));
     let boot = udev::primary_gpu(seat)?;
     let candidates: Vec<GpuCandidate> = udev::all_gpus(seat)?
@@ -52,19 +52,35 @@ pub fn primary_gpu(seat: &str) -> io::Result<Option<PathBuf>> {
     if named.is_some() && !candidates.iter().any(|candidate| candidate.named) {
         tracing::warn!("{OVERRIDE_VARIABLE} names no GPU of this seat; it is ignored");
     }
-    Ok(choose(&candidates).map(|candidate| candidate.path.clone()))
+    Ok(rank(candidates))
+}
+
+fn rank(mut candidates: Vec<GpuCandidate>) -> Vec<PathBuf> {
+    candidates.sort_by(|a, b| {
+        priority(b)
+            .cmp(&priority(a))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    candidates
+        .into_iter()
+        .map(|candidate| candidate.path)
+        .collect()
+}
+
+fn priority(candidate: &GpuCandidate) -> (bool, bool, usize, bool) {
+    (
+        candidate.named,
+        candidate.drives_internal_panel,
+        candidate.connected_monitors,
+        candidate.boot,
+    )
 }
 
 /// The best candidate, by the order in the module documentation.
 pub fn choose(candidates: &[GpuCandidate]) -> Option<&GpuCandidate> {
-    candidates.iter().max_by_key(|candidate| {
-        (
-            candidate.named,
-            candidate.drives_internal_panel,
-            candidate.connected_monitors,
-            candidate.boot,
-        )
-    })
+    candidates
+        .iter()
+        .max_by_key(|candidate| priority(candidate))
 }
 
 /// The card node of a card or render node path, so either names a GPU.
@@ -169,6 +185,16 @@ mod tests {
             ..gpu("/dev/dri/card1")
         };
         assert_eq!(chosen(&[panel, named]), Some("/dev/dri/card1"));
+    }
+
+    #[test]
+    fn every_candidate_is_tried_in_priority_order_with_stable_ties() {
+        let mut preferred = gpu("card2");
+        preferred.named = true;
+        assert_eq!(
+            rank(vec![gpu("card1"), preferred, gpu("card0")]),
+            ["card2", "card0", "card1"].map(PathBuf::from)
+        );
     }
 
     #[test]

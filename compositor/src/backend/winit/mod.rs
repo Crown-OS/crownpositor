@@ -1,6 +1,6 @@
 //! The nested backend: one host window, split into one or more viewports.
 
-mod edid;
+use crownpositor_backend_winit::edid;
 mod hotplug;
 mod render;
 mod viewport;

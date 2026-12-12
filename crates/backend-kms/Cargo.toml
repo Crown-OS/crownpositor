@@ -1,0 +1,11 @@
+[package]
+name = "crownpositor-backend-kms"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crownpositor-core = { path = "../core" }
+smithay = { workspace = true, features = ["desktop","backend_drm","backend_gbm","wayland_frontend"] }
+tracing.workspace = true
+thiserror.workspace = true

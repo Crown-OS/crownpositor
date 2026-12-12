@@ -394,8 +394,12 @@ dependencies = [
  "crownos-protocols",
  "crownplugin-view",
  "crownpositor-animation",
+ "crownpositor-backend",
+ "crownpositor-backend-kms",
+ "crownpositor-backend-winit",
  "crownpositor-control",
  "crownpositor-core",
+ "crownpositor-gpu",
  "crownpositor-layout",
  "crownpositor-shell",
  "ddc",
@@ -601,6 +605,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-backend"
+version = "0.1.0"
+dependencies = [
+ "calloop",
+ "tracing",
+]
+
+[[package]]
+name = "crownpositor-backend-kms"
+version = "0.1.0"
+dependencies = [
+ "crownpositor-core",
+ "smithay",
+ "thiserror 2.0.20",
+ "tracing",
+]
+
+[[package]]
+name = "crownpositor-backend-winit"
+version = "0.1.0"
+dependencies = [
+ "crownos-config",
+ "crownpositor-core",
+ "smithay",
+ "tracing",
+]
+
+[[package]]
 name = "crownpositor-control"
 version = "0.1.0"
 dependencies = [
@@ -613,6 +645,15 @@ name = "crownpositor-core"
 version = "0.1.0"
 dependencies = [
  "smithay",
+]
+
+[[package]]
+name = "crownpositor-gpu"
+version = "0.1.0"
+dependencies = [
+ "smithay",
+ "thiserror 2.0.20",
+ "tracing",
 ]
 
 [[package]]

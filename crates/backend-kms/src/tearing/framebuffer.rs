@@ -14,7 +14,7 @@ use smithay::{
     reexports::wayland_server::{Resource, Weak, protocol::wl_buffer::WlBuffer},
 };
 
-use crate::backend::kms::tearing::commit::FlipError;
+use crate::tearing::commit::FlipError;
 
 /// A swapchain rarely has more images than this; an older entry is only
 /// dropped from the cache, never from a flip still showing it.
