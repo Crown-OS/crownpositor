@@ -131,6 +131,10 @@ impl RedrawState {
         }
     }
 
+    fn awaiting_flip(&self) -> bool {
+        matches!(self, Self::WaitingForVBlank { .. })
+    }
+
     /// Whether a render pass should run this dispatch cycle.
     pub fn is_queued(&self) -> bool {
         matches!(
@@ -159,6 +163,7 @@ pub struct Surface {
     /// A `wp_commit_timer_v1` commit is waiting for a later frame, so every
     /// vblank has to render until it is due.
     pub commit_timers_waiting: bool,
+    retry_frame: bool,
     /// Async page flips for a game that asked to tear. `None` when the driver
     /// cannot do them.
     pub tearing: Option<Tearing>,
@@ -186,7 +191,15 @@ impl Surface {
     /// the CRTC was reset or the driver dropped the flip, and renders again.
     /// A late event for that flip finds a queued frame and leaves it queued.
     pub fn forget_lost_flip(&mut self) {
-        if matches!(self.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+        if self.redraw_state.awaiting_flip() {
+            // reset_buffers alone leaves Smithay waiting for the missing event.
+            // Only release scanout buffers once the CRTC has actually stopped.
+            if let Err(err) = self.compositor.clear() {
+                tracing::warn!(%err, output = self.output.name(), "could not retire pending flip");
+                return;
+            }
+            self.compositor.reset_buffers();
+            self.reset_tearing();
             self.redraw_state = RedrawState::Queued;
         }
         self.present_watch.forget();
@@ -411,6 +424,7 @@ pub fn enable_head(
             canvases: WarpCanvases::default(),
             feedback,
             commit_timers_waiting: false,
+            retry_frame: false,
             tearing,
             vrr_support,
             vrr_gate: VrrGate::default(),
@@ -640,6 +654,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
         return released;
     }
+    surface.retry_frame = false;
     surface.present_watch.rendering(&surface.output);
 
     // Animate to the instant this frame will *reach the screen*, not to
@@ -659,6 +674,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         Ok(renderer) => renderer,
         Err(err) => {
             tracing::warn!(%err, "failed to create the multi renderer");
+            surface.retry_frame = true;
             queue_estimated_vblank_timer(
                 &handle,
                 surface,
@@ -735,6 +751,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     );
 
     let mut submitted = false;
+    let mut failed = true;
     // A fullscreen client's buffer may be in a format the swapchain is not;
     // the plane only has to accept it.
     let flags = match fullscreen {
@@ -761,17 +778,19 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
                     &result.states,
                 );
             }
+            failed = false;
             if result.needs_sync() {
                 // The swapchain buffer is still being written by the GPU;
                 // queueing it unfinished would tear.
                 if let PrimaryPlaneElement::Swapchain(element) = &result.primary_element
                     && let Err(err) = element.sync.wait()
                 {
-                    tracing::warn!(?err, "failed to wait for frame completion");
+                    tracing::warn!(?err, "discarding unsynchronized frame");
+                    failed = true;
                 }
             }
 
-            if !result.is_empty {
+            if ready_to_submit(result.is_empty, failed) {
                 let feedback =
                     present::take_presentation_feedbacks(shell, &surface.output, &result.states);
                 let shape = FrameShape {
@@ -819,6 +838,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
                                 }
                             }
                             Err(err) => {
+                                failed = true;
                                 tracing::warn!(%err, output = surface.output.name(), "failed to queue frame");
                             }
                         }
@@ -851,6 +871,10 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
             .queued(surface.frame_clock.now(), &surface.output);
         arm_present_watch(&handle, surface, node, crtc);
     } else {
+        if failed {
+            surface.compositor.reset_buffers();
+            surface.retry_frame = true;
+        }
         // Nothing reached KMS, so no vblank will fire. A timer at the
         // estimated presentation instant keeps the cycle honest: animations
         // tick at the refresh rate instead of as fast as the CPU can loop,
@@ -921,7 +945,15 @@ fn queue_estimated_vblank_timer(
         return;
     }
 
-    let duration = target_presentation_time.saturating_sub(surface.frame_clock.now());
+    let mut duration = target_presentation_time.saturating_sub(surface.frame_clock.now());
+    if surface.retry_frame {
+        duration = duration.max(
+            surface
+                .frame_clock
+                .refresh_interval()
+                .unwrap_or(Duration::from_millis(16)),
+        );
+    }
     match handle.insert_source(Timer::from_duration(duration), move |_, _, state| {
         on_estimated_vblank(state, node, crtc);
         TimeoutAction::Drop
@@ -985,14 +1017,17 @@ fn on_present_watch(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Tim
     {
         Some(remaining) => TimeoutAction::ToDuration(remaining),
         None => {
-            surface.present_watch.timer = None;
             if active && matches!(surface.redraw_state, RedrawState::WaitingForVBlank { .. }) {
                 tracing::warn!(
                     output = surface.output.name(),
                     "no page flip event came; rendering again"
                 );
                 surface.forget_lost_flip();
+                if surface.redraw_state.awaiting_flip() {
+                    return TimeoutAction::ToDuration(PATIENCE);
+                }
             }
+            surface.present_watch.timer = None;
             TimeoutAction::Drop
         }
     }
@@ -1027,7 +1062,8 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         }
     }
 
-    if shell.is_animating_on(&surface.output)
+    if surface.retry_frame
+        || shell.is_animating_on(&surface.output)
         || surface.commit_timers_waiting
         || surface.vrr_gate.is_pending()
     {
@@ -1054,6 +1090,9 @@ pub fn on_vblank(
     let Some(surface) = device.surfaces.get_mut(&crtc) else {
         return;
     };
+    if !surface.redraw_state.awaiting_flip() {
+        return;
+    }
     surface
         .present_watch
         .presented(surface.frame_clock.now(), &surface.output);
@@ -1142,8 +1181,25 @@ pub fn on_vblank(
     }
 }
 
+fn ready_to_submit(empty: bool, failed: bool) -> bool {
+    !empty && !failed
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn never_queue_an_unsynchronized_or_empty_frame() {
+        assert!(!super::ready_to_submit(false, true));
+        assert!(!super::ready_to_submit(true, false));
+        assert!(super::ready_to_submit(false, false));
+    }
+
+    #[test]
+    fn late_flip_does_not_consume_a_recovery_redraw() {
+        assert!(!super::RedrawState::Queued.awaiting_flip());
+        assert!(!super::RedrawState::Idle.awaiting_flip());
+    }
+
     use super::*;
 
     #[test]

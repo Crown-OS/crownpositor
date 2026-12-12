@@ -84,6 +84,7 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         return Ok(released);
     };
 
+    let was_animating = shell.is_animating();
     let dt = clock.tick();
     let dt = debug_frames::fixed_dt().unwrap_or(dt);
     shell.advance_animations(dt);
@@ -97,7 +98,7 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         shell.settle_animations();
     }
     let spinning = animating || std::env::var_os("CROWN_DEBUG_SPIN").is_some();
-    if spinning {
+    if repaint_animation(was_animating, spinning) {
         winit.mark_all_dirty();
     }
 
@@ -406,4 +407,22 @@ fn draw_viewport(
         scene.shell.output_drew_locked(&viewport.output);
     }
     Ok(result.damage.cloned())
+}
+
+// A spring that just came to rest changed pixels, even though it needs no further ticks.
+fn repaint_animation(was_animating: bool, spinning: bool) -> bool {
+    was_animating || spinning
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repaint_animation;
+
+    #[test]
+    fn paint_the_settled_viewport_once_before_sleeping() {
+        assert!(repaint_animation(false, true));
+        assert!(repaint_animation(true, true));
+        assert!(repaint_animation(true, false));
+        assert!(!repaint_animation(false, false));
+    }
 }
