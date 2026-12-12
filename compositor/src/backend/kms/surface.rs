@@ -23,6 +23,10 @@
 //! frame callbacks flowing without submitting identical buffers. Idle outputs
 //! park in `Idle` and cost nothing.
 
+use crownpositor_gpu::{
+    registry::RendererKey,
+    route::{Route, RoutePolicy, compatible},
+};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -101,6 +105,9 @@ pub struct Surface {
     pub output: Output,
     pub node: DrmNode,
     pub render_node: DrmNode,
+    renderer_key: Option<RendererKey>,
+    route: RoutePolicy,
+    can_render_locally: bool,
     pub compositor: SurfaceCompositor,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
@@ -139,6 +146,39 @@ pub struct Surface {
 }
 
 impl Surface {
+    pub fn change_primary(
+        &mut self,
+        primary: DrmNode,
+        registry: &crownpositor_gpu::registry::GpuRegistry,
+    ) -> anyhow::Result<()> {
+        let sampled = registry
+            .formats(primary)
+            .context("missing primary formats")?;
+        let local = registry
+            .formats(self.render_node)
+            .context("missing scanout formats")?;
+        self.feedback = Some(SurfaceFeedback::new(
+            primary,
+            sampled.clone(),
+            self.render_node,
+            local.clone(),
+            self.compositor.surface(),
+        )?);
+        self.can_render_locally = compatible(sampled, local);
+        self.route = RoutePolicy::default();
+        self.reset_resources(None);
+        self.redraw_state = std::mem::take(&mut self.redraw_state).queue();
+        Ok(())
+    }
+
+    fn reset_resources(&mut self, key: Option<RendererKey>) {
+        self.renderer_key = key;
+        self.blur = Default::default();
+        self.corners = Default::default();
+        self.canvases = Default::default();
+        self.compositor.reset_buffers();
+    }
+
     /// Stops waiting for a page flip whose event can no longer come, because
     /// the CRTC was reset or the driver dropped the flip, and renders again.
     /// A late event for that flip finds a queued frame and leaves it queued.
@@ -348,6 +388,7 @@ pub fn enable_head(
     }
     tracing::info!(output = head.name, ?mode, %node, ?vrr_support, "monitor enabled");
 
+    let can_render_locally = compatible(&sampled, &rendered);
     let feedback = SurfaceFeedback::new(
         compositing_node,
         sampled,
@@ -366,6 +407,9 @@ pub fn enable_head(
             output: output.clone(),
             node,
             render_node: device.render_node,
+            renderer_key: None,
+            route: RoutePolicy::default(),
+            can_render_locally,
             compositor,
             frame_clock,
             // First frame right away.
@@ -498,25 +542,30 @@ pub fn redraw_queued_outputs(state: &mut State) {
         let Some(kms) = state.backend.kms() else {
             return;
         };
-        let Some((node, crtc)) = kms.devices.iter().find_map(|(node, device)| {
+        let Some((node, crtc, target)) = kms.devices.iter().find_map(|(node, device)| {
             device
                 .surfaces
                 .iter()
                 .find(|(_, surface)| surface.redraw_state.is_queued())
-                .map(|(crtc, _)| (*node, *crtc))
+                .map(|(crtc, surface)| (*node, *crtc, surface.frame_clock.next_presentation_time()))
         }) else {
             return;
         };
-        let released = signal_commit_timers(state, node, crtc);
+        let released = signal_commit_timers(state, node, crtc, target);
         state.clear_blockers(released);
-        let released = render_surface(state, node, crtc);
+        let released = render_surface(state, node, crtc, target);
         state.clear_blockers(released);
     }
 }
 
 /// Lets through the timed commits due by the frame about to be rendered, so
 /// they make it into that frame.
-fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> ReleasedClients {
+fn signal_commit_timers(
+    state: &mut State,
+    node: DrmNode,
+    crtc: crtc::Handle,
+    target_presentation_time: Duration,
+) -> ReleasedClients {
     let mut released = ReleasedClients::default();
     let State {
         backend,
@@ -535,7 +584,7 @@ fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) ->
         shell,
         &surface.output,
         &input.cursor,
-        surface.frame_clock.next_presentation_time(),
+        target_presentation_time,
         &mut released,
     );
     released
@@ -543,7 +592,12 @@ fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) ->
 
 /// One frame for one output. Returns the clients whose FIFO barriers it
 /// released.
-fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> ReleasedClients {
+fn render_surface(
+    state: &mut State,
+    node: DrmNode,
+    crtc: crtc::Handle,
+    target_presentation_time: Duration,
+) -> ReleasedClients {
     let mut released = ReleasedClients::default();
     let handle = state.common.event_loop_handle.clone();
 
@@ -567,6 +621,8 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     let KmsState {
         devices,
         gpu_manager,
+        registry,
+        force_primary,
         primary_render_node,
         ..
     } = kms;
@@ -611,18 +667,47 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     // Animate to the instant this frame will *reach the screen*, not to
     // "now": springs get sampled at display time, which is what keeps motion
     // velocity constant even when render times wobble.
-    let target_presentation_time = surface.frame_clock.next_presentation_time();
     shell.advance_output_animations(&surface.output, target_presentation_time, None);
     let animating = shell.is_animating_on(&surface.output);
 
-    let mut renderer = match gpu_manager.renderer(
-        primary_render_node,
-        &surface.render_node,
-        surface.compositor.format(),
-    ) {
+    let Some(monitor) = shell.monitor(&surface.output) else {
+        if let Some(token) = estimated_vblank {
+            handle.remove(token);
+        }
+        return released;
+    };
+    // Closing snapshots belong to the primary context. A local target must
+    // not sample another context's texture, even when both GPUs share formats.
+    let primary_only = *force_primary
+        || monitor.workspaces().iter().any(|w| !w.closing().is_empty())
+        || monitor.watched_agent_output().is_some()
+        || monitor.spacecontrol().is_visible();
+    let route = surface.route.choose(
+        *primary_render_node == surface.render_node,
+        primary_only,
+        surface.can_render_locally,
+    );
+    let source = match route {
+        Route::Local => surface.render_node,
+        Route::CopyFromPrimary => *primary_render_node,
+    };
+    let key = registry.key(source);
+    if surface.renderer_key != key {
+        tracing::info!(output = surface.output.name(), ?route, %source, target = %surface.render_node, "composition route changed");
+        surface.reset_resources(key);
+    }
+    let started = std::time::Instant::now();
+    let renderer = match route {
+        Route::Local => gpu_manager.single_renderer(&source),
+        Route::CopyFromPrimary => {
+            gpu_manager.renderer(&source, &surface.render_node, surface.compositor.format())
+        }
+    };
+    let mut renderer = match renderer {
         Ok(renderer) => renderer,
         Err(err) => {
             tracing::warn!(%err, "failed to create the multi renderer");
+            surface.route.failed(route);
             surface.retry_frame = true;
             queue_estimated_vblank_timer(
                 &handle,
@@ -637,12 +722,6 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
     };
 
-    let Some(monitor) = shell.monitor(&surface.output) else {
-        if let Some(token) = estimated_vblank {
-            handle.remove(token);
-        }
-        return released;
-    };
     let scale = Scale::from(surface.output.current_scale().fractional_scale());
 
     // Backdrops blur the framebuffer as they are drawn, so all the frame owes
@@ -794,6 +873,15 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
     }
 
+    tracing::trace!(
+        output = surface.output.name(),
+        ?route,
+        submitted,
+        failed,
+        prepare_us = started.elapsed().as_micros() as u64,
+        late = surface.frame_clock.now() > target_presentation_time,
+        "frame prepared"
+    );
     let now = common.start_time.elapsed();
     present::send_frame_callbacks(shell, &surface.output, &input.cursor, now);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
@@ -814,6 +902,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         arm_present_watch(&handle, surface, node, crtc);
     } else {
         if failed {
+            surface.route.failed(route);
             surface.compositor.reset_buffers();
             surface.retry_frame = true;
         }

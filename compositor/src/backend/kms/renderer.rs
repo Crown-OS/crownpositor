@@ -3,8 +3,8 @@
 //! The DRM device of every GPU opens at once, so its connectors are known.
 //! The GBM device and the EGL display of a GPU other than the primary are
 //! made when one of its heads lights up, and dropped when it has had no lit
-//! head for [`LINGER`], so the GPU can suspend. The primary GPU composites
-//! every output and keeps its renderer for the whole session.
+//! head for [`LINGER`] and no remaining client imports. The primary stays
+//! attached for offscreen work and cross-device composition.
 
 use std::time::Duration;
 

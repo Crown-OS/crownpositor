@@ -44,7 +44,15 @@ impl GpuRegistry {
     }
 
     pub fn detach(&mut self, node: DrmNode) {
-        self.contexts.remove(&node);
+        if let Some(context) = self.contexts.remove(&node) {
+            for buffer in context.imports.iter().filter_map(WeakDmabuf::upgrade) {
+                // The node is a routing hint. A stale hint forces Smithay to
+                // return DeviceMissing instead of trying the remaining GPUs.
+                if buffer.node() == Some(node) {
+                    buffer.set_node(None);
+                }
+            }
+        }
     }
 
     pub fn key(&self, node: DrmNode) -> Option<RendererKey> {
