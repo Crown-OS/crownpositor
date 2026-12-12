@@ -6,7 +6,7 @@
 //! change hides that: it frosts as the resize starts and clears once the
 //! springs have arrived and the client has drawn at the size it was given.
 
-use spacecontrol::animations::spring::{Spring, SpringProfile};
+use crownpositor_animation::animations::spring::{Spring, SpringProfile};
 
 /// How long a client may take to draw at its new size before the frost
 /// clears anyway: a client that refuses the size must not stay blurred.

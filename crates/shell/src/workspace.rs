@@ -1,15 +1,13 @@
 use smithay::utils::{Logical, Rectangle};
 
 use crate::{
+    closing::ClosingWindow,
     layout::{
         Direction, Gaps, LayoutInput, LayoutOp, LayoutOutput, TileInfo, TilingLayout,
         WorkspaceMode, placement,
     },
-    shell::{
-        closing::ClosingWindow,
-        morph::IconOrigin,
-        tile::{StackLayer, Tile, WindowState},
-    },
+    morph::IconOrigin,
+    tile::{StackLayer, Tile, WindowState},
     utils::id::{OutputId, WindowId, WorkspaceId},
 };
 
@@ -256,9 +254,9 @@ impl Workspace {
         }
     }
 
-    // ---- membership: `pub(super)` so only `shell/mod.rs` can move a tile ----
+    // Membership changes must also update the shell location index.
 
-    pub(super) fn push_tile(&mut self, mut tile: Tile) {
+    pub fn push_tile(&mut self, mut tile: Tile) {
         let id = tile.id();
 
         // A window opening on a floating workspace floats, whatever it arrived
@@ -285,7 +283,7 @@ impl Workspace {
         self.dirty.layout = true;
     }
 
-    pub(super) fn take_tile(&mut self, id: WindowId) -> Option<Tile> {
+    pub fn take_tile(&mut self, id: WindowId) -> Option<Tile> {
         let index = self.tiles.iter().position(|tile| tile.id() == id)?;
         let tile = self.tiles.remove(index);
 
@@ -312,7 +310,7 @@ impl Workspace {
     /// Puts `tile` exactly where window `old` is: the same slot in the layout
     /// order, the same place in the stacking and focus order. Hands `tile`
     /// back when `old` is not here.
-    pub(super) fn replace_tile(&mut self, old: WindowId, tile: Tile) -> Result<Tile, Box<Tile>> {
+    pub fn replace_tile(&mut self, old: WindowId, tile: Tile) -> Result<Tile, Box<Tile>> {
         let Some(slot) = self.tiles.iter_mut().find(|slot| slot.id() == old) else {
             return Err(Box::new(tile));
         };
@@ -457,7 +455,7 @@ impl Workspace {
 
     /// Assigns every tile a target rect. Returns the ids whose size changed, so
     /// the caller knows exactly who needs a configure.
-    pub(super) fn arrange(&mut self, resized: &mut Vec<WindowId>) {
+    pub fn arrange(&mut self, resized: &mut Vec<WindowId>) {
         let fullscreen = self.fullscreen();
         let (area, output_area, gaps) = (self.area, self.output_area, self.gaps);
 

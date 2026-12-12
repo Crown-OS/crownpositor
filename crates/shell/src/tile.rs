@@ -12,16 +12,14 @@ use smithay::{
 use config::ResolvedRule;
 use protocols::crownos_android_shell::{SizeLock, TitleColor};
 
-use spacecontrol::animations::spring::{Spring, SpringProfile};
+use crownpositor_animation::animations::spring::{Spring, SpringProfile};
 
 use crate::{
+    android::AndroidWindow,
+    decoration::{ControlSet, DecorationCommit, DecorationIds, FRAME_RIM, Insets},
     layout::{SnapZone, TileInfo, aspect, placement},
-    shell::{
-        android::AndroidWindow,
-        decoration::{ControlSet, DecorationCommit, DecorationIds, FRAME_RIM, Insets},
-        morph::{Choreography, IconOrigin, Morph, MorphEnd},
-        resize_blur::{ResizeBlur, ResizeProgress},
-    },
+    morph::{Choreography, IconOrigin, Morph, MorphEnd},
+    resize_blur::{ResizeBlur, ResizeProgress},
     utils::id::WindowId,
 };
 

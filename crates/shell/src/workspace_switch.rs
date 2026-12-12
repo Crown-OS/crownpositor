@@ -12,7 +12,7 @@
 //! own geometry to *pages* and back. That is what makes the same object usable
 //! for any paged viewport later.
 
-use spacecontrol::animations::{
+use crownpositor_animation::animations::{
     rubber_band::RubberBand,
     spring::{Spring, SpringProfile},
 };

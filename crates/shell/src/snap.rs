@@ -10,8 +10,8 @@ use smithay::utils::{Logical, Point, Rectangle};
 
 use crate::{
     layout::{SnapBounds, SnapZone},
-    shell::{decoration::DecorationIds, tile::TileAnim},
     utils::id::{OutputId, WindowId},
+    {decoration::DecorationIds, tile::TileAnim},
 };
 
 /// A drag hovering over a snap zone.

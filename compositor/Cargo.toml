@@ -24,6 +24,7 @@ features = [
 ]
 
 [dependencies]
+crownpositor-shell = { path = "../crates/shell" }
 crownpositor-animation = { path = "../crates/animation" }
 crownpositor-layout = { path = "../crates/layout" }
 crownpositor-core = { path = "../crates/core" }

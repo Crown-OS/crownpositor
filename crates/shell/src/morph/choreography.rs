@@ -10,7 +10,7 @@
 //! first and the shape only travels once it has.
 
 use config::MinimizeAnimation;
-use spacecontrol::animations::spring::SpringProfile;
+use crownpositor_animation::animations::spring::SpringProfile;
 
 use super::{Channel, MorphEnd, channel::Beat};
 

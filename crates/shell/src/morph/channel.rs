@@ -1,7 +1,7 @@
 //! One property of a morph on a spring of its own, which may wait a beat
 //! before it starts.
 
-use spacecontrol::animations::spring::{Spring, SpringProfile};
+use crownpositor_animation::animations::spring::{Spring, SpringProfile};
 
 /// How one channel moves on its way to an end of the morph.
 #[derive(Debug, Clone, Copy)]

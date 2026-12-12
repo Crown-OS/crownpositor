@@ -1,12 +1,10 @@
 //! Windows whose client has gone, leaving from a snapshot of their last frame.
 
 use crate::{
-    rendering::snapshot::Snapshot,
-    shell::{
-        dust::Dust,
-        morph::{Choreography, IconOrigin},
-        tile::Tile,
-    },
+    dust::Dust,
+    morph::{Choreography, IconOrigin},
+    snapshot::SnapshotHandle,
+    tile::Tile,
 };
 
 /// How a closed window leaves the screen.
@@ -22,12 +20,12 @@ pub enum Farewell {
 /// drawn exactly as it was, and its last frame, since its surfaces are gone.
 pub struct ClosingWindow {
     tile: Tile,
-    snapshot: Snapshot,
+    snapshot: SnapshotHandle,
     dust: Option<Dust>,
 }
 
 impl ClosingWindow {
-    pub fn new(mut tile: Tile, snapshot: Snapshot, farewell: Farewell) -> Self {
+    pub fn new(mut tile: Tile, snapshot: SnapshotHandle, farewell: Farewell) -> Self {
         let dust = match farewell {
             Farewell::Shrink(origin) => {
                 tile.shrink_into(origin);
@@ -46,7 +44,7 @@ impl ClosingWindow {
         &self.tile
     }
 
-    pub fn snapshot(&self) -> &Snapshot {
+    pub fn snapshot(&self) -> &SnapshotHandle {
         &self.snapshot
     }
 

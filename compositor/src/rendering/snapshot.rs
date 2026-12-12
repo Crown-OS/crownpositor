@@ -6,6 +6,7 @@
 //! textured quad: it goes through the same rounded-corner program as a live
 //! window, at any size, with no readback to the CPU.
 
+use crownpositor_shell::snapshot::SnapshotHandle;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -26,6 +27,12 @@ use smithay::{
         user_data::UserDataMap,
     },
 };
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::rendering::gles::GlesBacked;
 
@@ -40,7 +47,37 @@ pub struct Snapshot {
     id: Id,
 }
 
+#[derive(Default)]
+struct Snapshots(Rc<RefCell<HashMap<u64, Snapshot>>>);
+
 impl Snapshot {
+    /// The EGL context owns the textures. Losing the context invalidates
+    /// every existing lease without keeping the old device alive.
+    pub fn store(self, renderer: &GlesRenderer) -> SnapshotHandle {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let data = renderer.egl_context().user_data();
+        let store = data.get_or_insert(Snapshots::default);
+        store.0.borrow_mut().insert(id, self);
+        let weak = Rc::downgrade(&store.0);
+        SnapshotHandle::new(id, move |id| {
+            if let Some(map) = weak.upgrade() {
+                map.borrow_mut().remove(&id);
+            }
+        })
+    }
+
+    pub fn resolve(renderer: &GlesRenderer, handle: &SnapshotHandle) -> Option<Self> {
+        renderer
+            .egl_context()
+            .user_data()
+            .get::<Snapshots>()?
+            .0
+            .borrow()
+            .get(&handle.id())
+            .cloned()
+    }
+
     /// Renders `window` as it is now, at `scale`. `None` when it has nothing
     /// to show or the GPU refused.
     pub fn capture(

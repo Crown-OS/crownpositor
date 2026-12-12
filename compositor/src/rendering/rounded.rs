@@ -379,6 +379,14 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
             .map_or_else(Glass::default, |blur| blur.config.glass(scale, kind))
     }
 
+    fn resolve_snapshot(
+        &self,
+        renderer: &mut R,
+        handle: &crownpositor_shell::snapshot::SnapshotHandle,
+    ) -> Option<crate::rendering::snapshot::Snapshot> {
+        crate::rendering::snapshot::Snapshot::resolve(renderer.gles(), handle)
+    }
+
     fn snapshot(
         &mut self,
         renderer: &mut R,

@@ -517,6 +517,9 @@ where
         .iter()
         .filter(|closing| stacking.draws(closing.tile(), effect))
     {
+        let Some(snapshot) = decorator.resolve_snapshot(renderer, closing.snapshot()) else {
+            continue;
+        };
         let tile = closing.tile();
         let radius = match tile.state() {
             WindowState::Fullscreen => 0.0,
@@ -526,7 +529,7 @@ where
             let request = WarpRequest {
                 shell,
                 tile,
-                content: morph::Content::Snapshot(closing.snapshot()),
+                content: morph::Content::Snapshot(&snapshot),
                 motion: Motion::Dust(dust),
                 scale,
                 offset,
@@ -541,7 +544,7 @@ where
                 let request = WarpRequest {
                     shell,
                     tile,
-                    content: morph::Content::Snapshot(closing.snapshot()),
+                    content: morph::Content::Snapshot(&snapshot),
                     motion: Motion::Liquid(morph),
                     scale,
                     offset,
@@ -558,7 +561,7 @@ where
                 shell,
                 tile,
                 morph,
-                morph::Content::Snapshot(closing.snapshot()),
+                morph::Content::Snapshot(&snapshot),
                 renderer,
                 decorator,
                 scale,

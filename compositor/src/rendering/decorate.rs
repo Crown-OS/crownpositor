@@ -214,6 +214,14 @@ where
     /// A closed window's last frame, rounded like the live window was. `None`
     /// — the default — lets it vanish, which is what a renderer that cannot
     /// keep a texture of its own offers.
+    fn resolve_snapshot(
+        &self,
+        _renderer: &mut R,
+        _handle: &crownpositor_shell::snapshot::SnapshotHandle,
+    ) -> Option<crate::rendering::snapshot::Snapshot> {
+        None
+    }
+
     fn snapshot(
         &mut self,
         renderer: &mut R,

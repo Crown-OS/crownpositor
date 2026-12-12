@@ -1,58 +1,57 @@
 //! The model: monitors own workspaces, workspaces own tiles, and the indices
 //! here are the only way to get from a surface to any of it.
 
-pub mod agent_view;
+pub use crownpositor_shell::agent_view;
 pub mod android;
 mod animation_step;
 pub mod arrangement;
-pub mod chosen_placement;
-pub mod closing;
 pub use crownpositor_layout::decoration;
-pub mod dust;
+pub use crownpositor_shell::chosen_placement;
+pub use crownpositor_shell::closing;
+pub use crownpositor_shell::dust;
 mod floating_drag;
 pub mod focus;
-pub mod focus_history;
+pub use crownpositor_shell::focus_history;
 pub mod gaming;
 pub mod grab;
 pub mod home_rect;
 pub mod identity;
 pub mod keyboard_handover;
-pub mod lock_screen;
+pub use crownpositor_shell::lock_screen;
 pub mod map_focus;
 pub mod migration;
 pub mod monitor;
-pub mod morph;
+pub use crownpositor_shell::morph;
 pub mod named_monitor;
 pub mod output_info;
-pub mod output_kind;
+pub use crownpositor_shell::output_kind;
 pub mod output_move;
 pub mod overview;
 pub mod overview_scope;
 pub mod popup;
 pub mod primary;
 mod rehome;
-pub mod resize_blur;
 pub mod rule_placement;
 pub mod scale;
-pub mod session_lock;
-pub mod snap;
+pub use crownpositor_shell::session_lock;
+pub use crownpositor_shell::snap;
 pub mod stash;
-pub mod tile;
+pub use crownpositor_shell::tile;
 pub mod toplevel_drag;
-pub mod transaction;
+pub use crownpositor_shell::transaction;
 pub mod visibility;
 pub mod windowcontrol;
-pub mod workspace;
+pub use crownpositor_shell::workspace;
 pub mod workspace_scope;
-pub mod workspace_switch;
+pub use crownpositor_shell::workspace_switch;
 
 #[cfg(test)]
 mod tests;
 
+use crownpositor_shell::snapshot::SnapshotHandle;
 use std::{collections::HashMap, time::Instant};
 
 use smithay::{
-    backend::renderer::gles::GlesTexture,
     desktop::{
         LayerSurface, PopupManager, Window, WindowSurfaceType, layer_map_for_output,
         space::SpaceElement, utils::under_from_surface_tree,
@@ -82,7 +81,6 @@ use crate::{
     handlers::seat::{KeyboardFocusTarget, PointerFocusTarget},
     layout::{Direction, Gaps, LayoutOp, SnapBounds, SnapZone, WorkspaceMode, aspect, placement},
     menu::Menus,
-    rendering::snapshot::Snapshot,
     shell::{
         closing::{ClosingWindow, Farewell},
         decoration::resize_edge,
@@ -311,11 +309,11 @@ pub struct Shell {
     offline_heads: Vec<OfflineHead>,
 
     surface_to_window: HashMap<WlSurface, WindowId>,
-    /// Every mapped window's last imported texture: a clone is a reference,
+    /// A lease on each mapped window's last imported frame,
     /// so keeping it costs nothing while the window lives — and a client
     /// that exits or drops its buffers before destroying its toplevel still
     /// leaves a frame the close can be drawn from.
-    last_frames: HashMap<WindowId, GlesTexture>,
+    last_frames: HashMap<WindowId, SnapshotHandle>,
     window_to_location: HashMap<WindowId, Location>,
     /// Which windows had the keyboard, across every monitor.
     focus_history: FocusHistory,
@@ -938,12 +936,12 @@ impl Shell {
 
     /// Keeps `id`'s last imported texture, so a close whose surfaces are
     /// already gone still has a frame to leave through.
-    pub fn note_frame(&mut self, id: WindowId, texture: GlesTexture) {
+    pub fn note_frame(&mut self, id: WindowId, texture: SnapshotHandle) {
         self.last_frames.insert(id, texture);
     }
 
     /// The texture `id` last committed, if any.
-    pub fn last_frame(&self, id: WindowId) -> Option<&GlesTexture> {
+    pub fn last_frame(&self, id: WindowId) -> Option<&SnapshotHandle> {
         self.last_frames.get(&id)
     }
 
@@ -1552,7 +1550,12 @@ impl Shell {
 
     /// Takes a window whose client is gone out of the model, leaving its last
     /// frame where it was to leave by `farewell`.
-    pub fn close_into(&mut self, id: WindowId, snapshot: Snapshot, farewell: Farewell) -> bool {
+    pub fn close_into(
+        &mut self,
+        id: WindowId,
+        snapshot: SnapshotHandle,
+        farewell: Farewell,
+    ) -> bool {
         let Some(location) = self.location(id) else {
             return false;
         };

@@ -1,0 +1,19 @@
+[package]
+name = "crownpositor-shell"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tracing.workspace = true
+config = { path = "../../config" }
+protocols = { path = "../../protocols" }
+lockscreen = { path = "../../lockscreen" }
+crownpositor-core = { path = "../core" }
+crownpositor-layout = { path = "../layout" }
+crownpositor-animation = { path = "../animation" }
+smithay = { workspace = true, features = ["desktop", "wayland_frontend"] }
+motion = { path = "../../../crownui/motion" }
+
+[dev-dependencies]
+crownpositor-layout = { path = "../layout", features = ["test-support"] }

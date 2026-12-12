@@ -397,6 +397,7 @@ dependencies = [
  "crownpositor-control",
  "crownpositor-core",
  "crownpositor-layout",
+ "crownpositor-shell",
  "ddc",
  "ddc-i2c",
  "depthcut",
@@ -622,6 +623,21 @@ dependencies = [
  "crownpositor-core",
  "protocols",
  "smithay",
+]
+
+[[package]]
+name = "crownpositor-shell"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "crownpositor-animation",
+ "crownpositor-core",
+ "crownpositor-layout",
+ "lockscreen",
+ "motion",
+ "protocols",
+ "smithay",
+ "tracing",
 ]
 
 [[package]]

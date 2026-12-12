@@ -35,29 +35,25 @@ pub use crate::controls::{Control, MediaCommand, Step};
 pub use crate::shell::workspace::WorkspaceRef;
 pub use crate::state::clamshell::Lid;
 
-impl FromStr for WorkspaceRef {
-    type Err = ParseActionError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s == "prev" || s == "previous" {
-            return Ok(Self::Previous);
-        }
-        // A leading sign means relative, a bare number absolute.
-        if let Some(rest) = s.strip_prefix(['+', '-']) {
-            let magnitude: i32 = rest
-                .parse()
-                .map_err(|_| ParseActionError::bad_argument("workspace", s))?;
-            let signed = if s.starts_with('-') {
-                -magnitude
-            } else {
-                magnitude
-            };
-            return Ok(Self::Relative(signed));
-        }
-        s.parse::<usize>()
-            .map(Self::Index)
-            .map_err(|_| ParseActionError::bad_argument("workspace", s))
+fn parse_workspace(s: &str) -> Result<WorkspaceRef, ParseActionError> {
+    if s == "prev" || s == "previous" {
+        return Ok(WorkspaceRef::Previous);
     }
+    // A leading sign means relative, a bare number absolute.
+    if let Some(rest) = s.strip_prefix(['+', '-']) {
+        let magnitude: i32 = rest
+            .parse()
+            .map_err(|_| ParseActionError::bad_argument("workspace", s))?;
+        let signed = if s.starts_with('-') {
+            -magnitude
+        } else {
+            magnitude
+        };
+        return Ok(WorkspaceRef::Relative(signed));
+    }
+    s.parse::<usize>()
+        .map(WorkspaceRef::Index)
+        .map_err(|_| ParseActionError::bad_argument("workspace", s))
 }
 
 pub use crate::layout::{SnapZone, WorkspaceMode};
@@ -245,7 +241,7 @@ impl FromStr for Action {
                 arg("direction", parts)?.parse()?,
             )),
 
-            "workspace" => Ok(Self::Workspace(arg("workspace", parts)?.parse()?)),
+            "workspace" => Ok(Self::Workspace(parse_workspace(&arg("workspace", parts)?)?)),
             "create-workspace" | "new-workspace" => Ok(Self::CreateWorkspace),
             "remove-workspace" => Ok(Self::RemoveWorkspace),
             "volume" | "mic" | "brightness" | "kbd-brightness" | "media" => {
@@ -255,7 +251,7 @@ impl FromStr for Action {
                     .map_err(|_| ParseActionError::bad_argument("control", &argument))
             }
             "move-to-workspace" => {
-                let target: WorkspaceRef = arg("workspace", parts.clone())?.parse()?;
+                let target: WorkspaceRef = parse_workspace(&arg("workspace", parts.clone())?)?;
                 // Opt-in: being yanked along with the window is surprising.
                 let follow = parts.skip(1).any(|token| token == "follow");
                 Ok(Self::MoveWindowToWorkspace { target, follow })
