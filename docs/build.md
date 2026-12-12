@@ -1,0 +1,39 @@
+# Building the compositor workspace
+
+Use stable Rust with rustfmt and Clippy. Keep these checkouts in the same
+parent directory. The revisions below identify the source used for the
+workspace split, with Smithay pinned by Cargo.lock.
+
+| Crown-OS repository | Baseline revision |
+|---|---|
+| [crownos-config](https://github.com/Crown-OS/crownos-config) | `2719e048b5ae98c3c02a3887adc86cf7fcb586e4` |
+| [crownos-ipc](https://github.com/Crown-OS/crownos-ipc) | `7f43f922dc5b9eeb7f423ba148927814b20af21e` |
+| [crownos-plugins](https://github.com/Crown-OS/crownos-plugins) | `712e6e0cef3eebfa07d886b01b6cb13231fe088b` |
+| [crownos-protocols](https://github.com/Crown-OS/crownos-protocols) | `2c3d6158263c0677d709d36f5208d747924312a9` |
+| [crownpositor](https://github.com/Crown-OS/crownpositor) | `e0f9d21763010519dfe48064ad78c9da58b5c9e5` |
+| [crownui](https://github.com/Crown-OS/crownui) | `a6ac4289e14f40e6e5fa999ecfaea15fcb381b58` |
+
+On Debian, install pkg-config, the C build tools and development packages
+for libseat, libinput, libdrm, GBM, EGL, libudev, libxkbcommon, Wayland,
+pixman, systemd and PAM. From the crownpositor directory, run
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --release --locked
+```
+
+The nested tests are opt-in. With a host Wayland display, run
+
+```sh
+cargo build -p compositor --examples
+cargo test -p compositor --test nested_multi_monitor -- --ignored --test-threads=1
+```
+
+For hardware measurements, record the commit, GPU and driver versions,
+connector layout, refresh rates, VRR state, allocator and render device.
+Compare identical idle, animation, capture and fullscreen workloads before
+and after the split. Collect p95 frame preparation time and missed vblanks
+per output. Software execution cannot establish a hardware baseline.
