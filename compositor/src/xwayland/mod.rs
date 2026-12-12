@@ -8,6 +8,6 @@
 
 mod activation;
 mod satellite;
-mod socket;
+use crownpositor_session::socket;
 
 pub use activation::Xwayland;

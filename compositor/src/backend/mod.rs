@@ -33,7 +33,7 @@
 pub mod agent_output;
 pub mod capture;
 pub mod debug_frames;
-pub mod frame_clock;
+pub use crownpositor_animation::frame_clock;
 pub mod headless;
 pub mod kms;
 pub mod present;
@@ -50,34 +50,4 @@ pub fn render_offscreen(state: &mut crate::state::State) {
     virtual_output::end_frames(state, &virtual_frames);
 }
 
-/// Which backend to start, chosen from the environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Preference {
-    /// Nested inside an existing Wayland or X11 session.
-    Winit,
-    /// A bare TTY: DRM/KMS outputs, libinput input, libseat session.
-    Kms,
-}
-
-impl Preference {
-    /// A running session means we are nested; a bare TTY means DRM. The
-    /// `CROWN_BACKEND` variable overrides the heuristic (`winit` / `kms`),
-    /// because "run the KMS backend nested under a session that leaks
-    /// `DISPLAY`" is a real debugging situation.
-    pub fn detect() -> Self {
-        if let Ok(value) = std::env::var("CROWN_BACKEND") {
-            match value.to_ascii_lowercase().as_str() {
-                "winit" => return Self::Winit,
-                "kms" | "drm" | "udev" => return Self::Kms,
-                other => {
-                    tracing::warn!(requested = other, "unknown CROWN_BACKEND, autodetecting");
-                }
-            }
-        }
-
-        let nested =
-            std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-
-        if nested { Self::Winit } else { Self::Kms }
-    }
-}
+pub use crownpositor_backend::Preference;

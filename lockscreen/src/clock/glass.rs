@@ -163,7 +163,14 @@ mod tests {
     #[test]
     fn the_rim_is_what_erosion_takes_from_the_edge() {
         let mut square = Pixmap::new(40, 40).expect("size");
-        for row in square.data_mut().chunks_exact_mut(40 * 4).skip(10).take(20) {
+        for row in square
+            .data_mut()
+            .as_chunks_mut::<{ 40 * 4 }>()
+            .0
+            .iter_mut()
+            .skip(10)
+            .take(20)
+        {
             row[10 * 4..30 * 4].fill(u8::MAX);
         }
         let one_pixel = 1.0 / RIM_REACH;

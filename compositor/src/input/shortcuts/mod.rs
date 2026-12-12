@@ -1,12 +1,10 @@
 //! Shortcuts: what the user pressed, and what the compositor does about it.
 
-pub mod action;
+pub use crownpositor_input::shortcuts::action;
 pub mod app_keybinds;
-pub mod bindings;
-pub mod chord;
-pub mod custom;
-pub mod defaults;
-pub mod gestures;
+pub use crownpositor_input::shortcuts::bindings;
+pub use crownpositor_input::shortcuts::chord;
+pub use crownpositor_input::shortcuts::gestures;
 
 #[allow(unused_imports)]
 pub use action::{Action, Direction, WorkspaceRef};

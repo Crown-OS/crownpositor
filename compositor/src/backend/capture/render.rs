@@ -1,6 +1,7 @@
 //! One capture frame: the output's scene rendered straight into a client
 //! slot, or — for NV12 — into an RGB texture and converted on the GPU.
 
+use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use smithay::{
     backend::{
         allocator::{Buffer, Fourcc, dmabuf::Dmabuf},
@@ -309,17 +310,24 @@ where
         scale,
         transform,
     } = canvas;
-    blur.begin_frame();
-    corners.begin_frame();
-    canvases.begin_frame();
-    let content = blur.content();
-    let blur_config = BlurConfig::new(scene.appearance, scene.glass);
-    let blur_session = blur_config.enabled.then_some(BlurSession {
-        cache: &mut *blur,
-        config: blur_config,
+    let RenderPlan {
+        content,
+        blur: blur_session,
+    } = FrameRequest {
+        bounds: Rectangle::from_size(size),
         transform,
-        output: Rectangle::from_size(size),
-    });
+    }
+    .prepare(
+        SceneSnapshot {
+            locked: scene.shell.lock_screen.is_active(),
+            fullscreen: matches!(scene.placement.view, View::Output)
+                && crate::shell::gaming::scanout_tile(scene.placement.monitor).is_some(),
+            blur: BlurConfig::new(scene.appearance, scene.glass),
+        },
+        blur,
+        corners,
+        || canvases.begin_frame(),
+    );
     let mut decorator = R::decorator(blur_session, corners, canvases);
     let elements = scene_elements(renderer, &mut decorator, cursor_mode, scene, scale);
     content.observe(

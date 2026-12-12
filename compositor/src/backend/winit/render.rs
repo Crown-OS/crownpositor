@@ -5,6 +5,7 @@
 //! the window; the area of a viewport that is not connected stays dark grey.
 
 use anyhow::{Context, anyhow};
+use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -32,10 +33,7 @@ use crate::{
         winit::{WinitState, viewport::Viewport},
     },
     rendering::{
-        self, FrameStyle,
-        blur::{BlurConfig, BlurSession},
-        cursor::Cursor,
-        decoration::TextRenderer,
+        self, FrameStyle, blur::BlurConfig, cursor::Cursor, decoration::TextRenderer,
         rounded::GlesDecorator,
     },
     shell::{Shell, decoration::Control},
@@ -84,21 +82,17 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         return Ok(released);
     };
 
-    let dt = clock.tick();
-    let dt = debug_frames::fixed_dt().unwrap_or(dt);
-    shell.advance_animations(dt);
-    shell
-        .surface_animations
-        .advance(MonotonicClock::<Monotonic>::new().now().into());
-    let animating = shell.is_animating();
-    if !animating {
-        // Land the last frame on exact integers rather than resting a fraction
-        // of a pixel off, where the spring's epsilon stopped it.
-        shell.settle_animations();
-    }
-    let spinning = animating || std::env::var_os("CROWN_DEBUG_SPIN").is_some();
-    if spinning {
-        winit.mark_all_dirty();
+    let dt = debug_frames::fixed_dt().unwrap_or_else(|| clock.tick());
+    let now = MonotonicClock::<Monotonic>::new().now().into();
+    let force = std::env::var_os("CROWN_DEBUG_SPIN").is_some();
+    let mut spinning = force;
+    for viewport in winit.viewports.iter_mut().filter(|v| v.is_connected()) {
+        let output = &viewport.output;
+        let was_animating = shell.is_animating_on(output);
+        shell.advance_output_animations(output, now, Some(dt));
+        let active = force || shell.is_animating_on(output);
+        viewport.dirty |= repaint_animation(was_animating, active);
+        spinning |= active;
     }
 
     let mut scene = Scene {
@@ -161,8 +155,7 @@ fn render_single(
     scene: &mut Scene<'_>,
     capture: &mut CaptureState,
 ) -> anyhow::Result<Vec<usize>> {
-    // A hardcoded age of 0 makes every frame a full repaint.
-    let age = winit.backend.buffer_age().unwrap_or(0);
+    let age = winit.window_buffer_age;
     let Some(viewport) = winit.viewports.first_mut() else {
         return Ok(Vec::new());
     };
@@ -180,10 +173,7 @@ fn render_single(
                 .damage
                 .cloned()
         };
-        winit
-            .backend
-            .submit(damage.as_deref())
-            .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
+        submit_window(winit, damage)?;
         return Ok(Vec::new());
     }
     let damage = {
@@ -204,10 +194,7 @@ fn render_single(
         }
         damage
     };
-    winit
-        .backend
-        .submit(damage.as_deref())
-        .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
+    submit_window(winit, damage)?;
     Ok(vec![0])
 }
 
@@ -273,14 +260,20 @@ fn render_split(
             _ => composite(0)?,
         }
     };
+    submit_window(winit, damage)?;
+    Ok(drawn)
+}
+
+/// Query EGL only while the window surface is current. Before the first
+/// bind, and after drawing offscreen, querying age can fail with BAD_SURFACE.
+fn submit_window(winit: &mut WinitState, damage: Damage) -> anyhow::Result<()> {
+    winit.window_buffer_age = 0;
     winit
         .backend
         .submit(damage.as_deref())
         .map_err(|err| anyhow!("Failed to submit the winit frame: {err}"))?;
-    // Read now, while the swap left the surface current: drawing the
-    // viewports into their textures next frame makes it not current.
     winit.window_buffer_age = winit.backend.buffer_age().unwrap_or(0);
-    Ok(drawn)
+    Ok(())
 }
 
 /// Draws a viewport into its texture. Returns whether anything changed.
@@ -357,23 +350,20 @@ fn draw_viewport(
     // clip to.
     let bounds: Rectangle<i32, Physical> =
         Rectangle::from_size(monitor.geometry().size.to_physical_precise_round(scale));
-    viewport.blur.begin_frame();
-    viewport.corners.begin_frame();
-    viewport.canvases.begin_frame();
-    let content = viewport.blur.content();
-    let blur_config = BlurConfig::new(scene.appearance, scene.glass);
-    let blur_config = if scene.shell.lock_screen.is_active() {
-        blur_config.for_lock()
-    } else {
-        blur_config
-    };
-    let blur = blur_config.enabled.then_some(BlurSession {
-        cache: &mut viewport.blur,
-        config: blur_config,
+    let RenderPlan { content, blur } = FrameRequest {
+        bounds,
         transform: viewport.output.current_transform(),
-        output: bounds,
-    });
-
+    }
+    .prepare(
+        SceneSnapshot {
+            locked: scene.shell.lock_screen.is_active(),
+            fullscreen: crate::shell::gaming::scanout_tile(monitor).is_some(),
+            blur: BlurConfig::new(scene.appearance, scene.glass),
+        },
+        &mut viewport.blur,
+        &mut viewport.corners,
+        || viewport.canvases.begin_frame(),
+    );
     let elements = rendering::output_elements(
         scene.shell,
         monitor,
@@ -406,4 +396,22 @@ fn draw_viewport(
         scene.shell.output_drew_locked(&viewport.output);
     }
     Ok(result.damage.cloned())
+}
+
+// A spring that just came to rest changed pixels, even though it needs no further ticks.
+fn repaint_animation(was_animating: bool, spinning: bool) -> bool {
+    was_animating || spinning
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repaint_animation;
+
+    #[test]
+    fn paint_the_settled_viewport_once_before_sleeping() {
+        assert!(repaint_animation(false, true));
+        assert!(repaint_animation(true, true));
+        assert!(repaint_animation(true, false));
+        assert!(!repaint_animation(false, false));
+    }
 }

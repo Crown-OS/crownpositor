@@ -23,10 +23,15 @@
 //! frame callbacks flowing without submitting identical buffers. Idle outputs
 //! park in `Idle` and cost nothing.
 
+use crownpositor_gpu::{
+    registry::RendererKey,
+    route::{Route, RoutePolicy, compatible},
+};
 use std::time::Duration;
 
 use anyhow::Context as _;
 use config::Vrr;
+use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use protocols::tearing_control::wants_async_presentation;
 use smithay::{
     backend::drm::{
@@ -75,7 +80,7 @@ use crate::{
     color::output::ScanoutDepth,
     rendering::{
         self, FrameStyle,
-        blur::{BlurCache, BlurConfig, BlurSession},
+        blur::{BlurCache, BlurConfig},
         rounded::GlesDecorator,
     },
     shell::{
@@ -93,58 +98,17 @@ const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
 pub type SurfaceCompositor =
     DrmCompositor<CrownAllocator, DmabufExporter, OutputPresentationFeedback, DrmDeviceFd>;
 
-/// Where an output is in its redraw cycle. See the module docs for the map.
-#[derive(Debug, Default)]
-pub enum RedrawState {
-    /// Nothing scheduled; the next `queue_redraw` starts a frame.
-    #[default]
-    Idle,
-    /// A frame will be rendered on the next dispatch cycle.
-    Queued,
-    /// A frame is in the hands of KMS; its vblank has not fired yet.
-    WaitingForVBlank {
-        /// Whether another frame should be queued as soon as it does.
-        redraw_needed: bool,
-    },
-    /// Nothing was submitted (no damage); a timer stands in for the vblank.
-    WaitingForEstimatedVBlank(RegistrationToken),
-    /// Same, but a redraw got queued on top while waiting.
-    WaitingForEstimatedVBlankAndQueued(RegistrationToken),
-}
-
-impl RedrawState {
-    /// The transition every "please redraw" request takes, whatever the
-    /// current state.
-    #[must_use]
-    pub fn queue(self) -> Self {
-        match self {
-            Self::Idle => Self::Queued,
-            Self::WaitingForEstimatedVBlank(token) => {
-                Self::WaitingForEstimatedVBlankAndQueued(token)
-            }
-            // Already queued.
-            value @ (Self::Queued | Self::WaitingForEstimatedVBlankAndQueued(_)) => value,
-            // A frame is in flight; redraw right after it lands.
-            Self::WaitingForVBlank { .. } => Self::WaitingForVBlank {
-                redraw_needed: true,
-            },
-        }
-    }
-
-    /// Whether a render pass should run this dispatch cycle.
-    pub fn is_queued(&self) -> bool {
-        matches!(
-            self,
-            Self::Queued | Self::WaitingForEstimatedVBlankAndQueued(_)
-        )
-    }
-}
+pub use crownpositor_backend::RedrawState;
+use crownpositor_backend::{PresentationEvent, RenderOutcome};
 
 /// One monitor the KMS backend is driving.
 pub struct Surface {
     pub output: Output,
     pub node: DrmNode,
     pub render_node: DrmNode,
+    renderer_key: Option<RendererKey>,
+    route: RoutePolicy,
+    can_render_locally: bool,
     pub compositor: SurfaceCompositor,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
@@ -159,6 +123,7 @@ pub struct Surface {
     /// A `wp_commit_timer_v1` commit is waiting for a later frame, so every
     /// vblank has to render until it is due.
     pub commit_timers_waiting: bool,
+    retry_frame: bool,
     /// Async page flips for a game that asked to tear. `None` when the driver
     /// cannot do them.
     pub tearing: Option<Tearing>,
@@ -182,11 +147,52 @@ pub struct Surface {
 }
 
 impl Surface {
+    pub fn change_primary(
+        &mut self,
+        primary: DrmNode,
+        registry: &crownpositor_gpu::registry::GpuRegistry,
+    ) -> anyhow::Result<()> {
+        let sampled = registry
+            .formats(primary)
+            .context("missing primary formats")?;
+        let local = registry
+            .formats(self.render_node)
+            .context("missing scanout formats")?;
+        self.feedback = Some(SurfaceFeedback::new(
+            primary,
+            sampled.clone(),
+            self.render_node,
+            local.clone(),
+            self.compositor.surface(),
+        )?);
+        self.can_render_locally = compatible(sampled, local);
+        self.route = RoutePolicy::default();
+        self.reset_resources(None);
+        self.redraw_state = std::mem::take(&mut self.redraw_state).queue();
+        Ok(())
+    }
+
+    fn reset_resources(&mut self, key: Option<RendererKey>) {
+        self.renderer_key = key;
+        self.blur = Default::default();
+        self.corners = Default::default();
+        self.canvases = Default::default();
+        self.compositor.reset_buffers();
+    }
+
     /// Stops waiting for a page flip whose event can no longer come, because
     /// the CRTC was reset or the driver dropped the flip, and renders again.
     /// A late event for that flip finds a queued frame and leaves it queued.
     pub fn forget_lost_flip(&mut self) {
-        if matches!(self.redraw_state, RedrawState::WaitingForVBlank { .. }) {
+        if self.redraw_state.awaiting_flip() {
+            // reset_buffers alone leaves Smithay waiting for the missing event.
+            // Only release scanout buffers once the CRTC has actually stopped.
+            if let Err(err) = self.compositor.clear() {
+                tracing::warn!(%err, output = self.output.name(), "could not retire pending flip");
+                return;
+            }
+            self.compositor.reset_buffers();
+            self.reset_tearing();
             self.redraw_state = RedrawState::Queued;
         }
         self.present_watch.forget();
@@ -313,7 +319,6 @@ pub fn enable_head(
                 .map(|mode| smithay::output::Mode::from(*mode)),
             current: mode,
             native_transform: Transform::Normal,
-            refresh_interval,
             serial: head.edid.as_ref().and_then(|edid| edid.serial.clone()),
             edid: head.edid.clone(),
             presence: Presence::Shown,
@@ -383,6 +388,7 @@ pub fn enable_head(
     }
     tracing::info!(output = head.name, ?mode, %node, ?vrr_support, "monitor enabled");
 
+    let can_render_locally = compatible(&sampled, &rendered);
     let feedback = SurfaceFeedback::new(
         compositing_node,
         sampled,
@@ -401,6 +407,9 @@ pub fn enable_head(
             output: output.clone(),
             node,
             render_node: device.render_node,
+            renderer_key: None,
+            route: RoutePolicy::default(),
+            can_render_locally,
             compositor,
             frame_clock,
             // First frame right away.
@@ -411,6 +420,7 @@ pub fn enable_head(
             canvases: WarpCanvases::default(),
             feedback,
             commit_timers_waiting: false,
+            retry_frame: false,
             tearing,
             vrr_support,
             vrr_gate: VrrGate::default(),
@@ -532,25 +542,30 @@ pub fn redraw_queued_outputs(state: &mut State) {
         let Some(kms) = state.backend.kms() else {
             return;
         };
-        let Some((node, crtc)) = kms.devices.iter().find_map(|(node, device)| {
+        let Some((node, crtc, target)) = kms.devices.iter().find_map(|(node, device)| {
             device
                 .surfaces
                 .iter()
                 .find(|(_, surface)| surface.redraw_state.is_queued())
-                .map(|(crtc, _)| (*node, *crtc))
+                .map(|(crtc, surface)| (*node, *crtc, surface.frame_clock.next_presentation_time()))
         }) else {
             return;
         };
-        let released = signal_commit_timers(state, node, crtc);
+        let released = signal_commit_timers(state, node, crtc, target);
         state.clear_blockers(released);
-        let released = render_surface(state, node, crtc);
+        let released = render_surface(state, node, crtc, target);
         state.clear_blockers(released);
     }
 }
 
 /// Lets through the timed commits due by the frame about to be rendered, so
 /// they make it into that frame.
-fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> ReleasedClients {
+fn signal_commit_timers(
+    state: &mut State,
+    node: DrmNode,
+    crtc: crtc::Handle,
+    target_presentation_time: Duration,
+) -> ReleasedClients {
     let mut released = ReleasedClients::default();
     let State {
         backend,
@@ -569,7 +584,7 @@ fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) ->
         shell,
         &surface.output,
         &input.cursor,
-        surface.frame_clock.next_presentation_time(),
+        target_presentation_time,
         &mut released,
     );
     released
@@ -577,7 +592,12 @@ fn signal_commit_timers(state: &mut State, node: DrmNode, crtc: crtc::Handle) ->
 
 /// One frame for one output. Returns the clients whose FIFO barriers it
 /// released.
-fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> ReleasedClients {
+fn render_surface(
+    state: &mut State,
+    node: DrmNode,
+    crtc: crtc::Handle,
+    target_presentation_time: Duration,
+) -> ReleasedClients {
     let mut released = ReleasedClients::default();
     let handle = state.common.event_loop_handle.clone();
 
@@ -586,7 +606,6 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         shell,
         common,
         config,
-        clock,
         input,
         text,
         capture,
@@ -602,6 +621,8 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     let KmsState {
         devices,
         gpu_manager,
+        registry,
+        force_primary,
         primary_render_node,
         ..
     } = kms;
@@ -640,25 +661,54 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
         return released;
     }
+    surface.retry_frame = false;
     surface.present_watch.rendering(&surface.output);
 
     // Animate to the instant this frame will *reach the screen*, not to
     // "now": springs get sampled at display time, which is what keeps motion
     // velocity constant even when render times wobble.
-    let target_presentation_time = surface.frame_clock.next_presentation_time();
-    shell.advance_shared_animations(clock.tick_to(target_presentation_time));
-    shell.advance_output_animations(&surface.output, target_presentation_time);
-    shell.surface_animations.advance(target_presentation_time);
+    shell.advance_output_animations(&surface.output, target_presentation_time, None);
     let animating = shell.is_animating_on(&surface.output);
 
-    let mut renderer = match gpu_manager.renderer(
-        primary_render_node,
-        &surface.render_node,
-        surface.compositor.format(),
-    ) {
+    let Some(monitor) = shell.monitor(&surface.output) else {
+        if let Some(token) = estimated_vblank {
+            handle.remove(token);
+        }
+        return released;
+    };
+    // Closing snapshots belong to the primary context. A local target must
+    // not sample another context's texture, even when both GPUs share formats.
+    let primary_only = *force_primary
+        || monitor.workspaces().iter().any(|w| !w.closing().is_empty())
+        || monitor.watched_agent_output().is_some()
+        || monitor.spacecontrol().is_visible();
+    let route = surface.route.choose(
+        *primary_render_node == surface.render_node,
+        primary_only,
+        surface.can_render_locally,
+    );
+    let source = match route {
+        Route::Local => surface.render_node,
+        Route::CopyFromPrimary => *primary_render_node,
+    };
+    let key = registry.key(source);
+    if surface.renderer_key != key {
+        tracing::info!(output = surface.output.name(), ?route, %source, target = %surface.render_node, "composition route changed");
+        surface.reset_resources(key);
+    }
+    let started = std::time::Instant::now();
+    let renderer = match route {
+        Route::Local => gpu_manager.single_renderer(&source),
+        Route::CopyFromPrimary => {
+            gpu_manager.renderer(&source, &surface.render_node, surface.compositor.format())
+        }
+    };
+    let mut renderer = match renderer {
         Ok(renderer) => renderer,
         Err(err) => {
             tracing::warn!(%err, "failed to create the multi renderer");
+            surface.route.failed(route);
+            surface.retry_frame = true;
             queue_estimated_vblank_timer(
                 &handle,
                 surface,
@@ -672,12 +722,6 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
     };
 
-    let Some(monitor) = shell.monitor(&surface.output) else {
-        if let Some(token) = estimated_vblank {
-            handle.remove(token);
-        }
-        return released;
-    };
     let scale = Scale::from(surface.output.current_scale().fractional_scale());
 
     // Backdrops blur the framebuffer as they are drawn, so all the frame owes
@@ -694,23 +738,16 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     let game = scanout
         .filter(|_| demand.tearing)
         .map(|tile| Id::from(tile.surface()));
-    surface.blur.begin_frame();
-    surface.corners.begin_frame();
-    surface.canvases.begin_frame();
-    let content = surface.blur.content();
-    let locked = shell.lock_screen.is_active();
-    let blur_config = if locked {
-        blur_config.for_lock()
-    } else {
-        blur_config
-    };
-    let blur = (blur_config.enabled && (locked || !fullscreen)).then_some(BlurSession {
-        cache: &mut surface.blur,
-        config: blur_config,
-        transform,
-        output: bounds,
-    });
-
+    let RenderPlan { content, blur } = FrameRequest { bounds, transform }.prepare(
+        SceneSnapshot {
+            locked: shell.lock_screen.is_active(),
+            fullscreen,
+            blur: blur_config,
+        },
+        &mut surface.blur,
+        &mut surface.corners,
+        || surface.canvases.begin_frame(),
+    );
     let elements = rendering::output_elements(
         shell,
         monitor,
@@ -734,12 +771,17 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         &elements,
     );
 
-    let mut submitted = false;
+    let mut outcome = RenderOutcome::Failed;
     // A fullscreen client's buffer may be in a format the swapchain is not;
     // the plane only has to accept it.
-    let flags = match fullscreen {
-        true => FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY,
-        false => FrameFlags::DEFAULT,
+    // The wave samples the scene beneath it. Keep that scene in the
+    // framebuffer for the duration of the pulse, including fullscreen video.
+    let flags = if monitor.wave_active() {
+        FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+    } else if fullscreen {
+        FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+    } else {
+        FrameFlags::DEFAULT
     };
     match surface
         .compositor
@@ -761,17 +803,22 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
                     &result.states,
                 );
             }
+            let mut sync_failed = false;
             if result.needs_sync() {
                 // The swapchain buffer is still being written by the GPU;
                 // queueing it unfinished would tear.
                 if let PrimaryPlaneElement::Swapchain(element) = &result.primary_element
                     && let Err(err) = element.sync.wait()
                 {
-                    tracing::warn!(?err, "failed to wait for frame completion");
+                    tracing::warn!(?err, "discarding unsynchronized frame");
+                    sync_failed = true;
                 }
             }
 
-            if !result.is_empty {
+            if result.is_empty && !sync_failed {
+                outcome = RenderOutcome::NoDamage;
+            }
+            if ready_to_submit(result.is_empty, sync_failed) {
                 let feedback =
                     present::take_presentation_feedbacks(shell, &surface.output, &result.states);
                 let shape = FrameShape {
@@ -793,7 +840,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
                     PrimaryPlaneElement::Swapchain(_) => None,
                 };
 
-                let outcome = match (&game, surface.tearing.as_mut()) {
+                let flip = match (&game, surface.tearing.as_mut()) {
                     (Some(_), Some(tearing)) => tearing.try_flip(
                         surface.compositor.surface(),
                         shape,
@@ -802,15 +849,15 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
                     ),
                     _ => FlipOutcome::Declined(feedback),
                 };
-                match outcome {
+                match flip {
                     FlipOutcome::Flipped => {
-                        submitted = true;
+                        outcome = RenderOutcome::Submitted;
                         capture.mark_output_damaged(&surface.output);
                     }
                     FlipOutcome::Declined(feedback) => {
                         match surface.compositor.queue_frame(feedback) {
                             Ok(()) => {
-                                submitted = true;
+                                outcome = RenderOutcome::Submitted;
                                 capture.mark_output_damaged(&surface.output);
                                 if let Some(tearing) = surface.tearing.as_mut() {
                                     let layout =
@@ -832,11 +879,19 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         }
     }
 
+    tracing::trace!(
+        output = surface.output.name(),
+        ?route,
+        ?outcome,
+        prepare_us = started.elapsed().as_micros() as u64,
+        late = surface.frame_clock.now() > target_presentation_time,
+        "frame prepared"
+    );
     let now = common.start_time.elapsed();
     present::send_frame_callbacks(shell, &surface.output, &input.cursor, now);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
 
-    if submitted {
+    if outcome == RenderOutcome::Submitted {
         surface.locked_frame_in_flight = Some(shell.is_locked());
         // The real vblank takes over: it anchors the frame clock and decides
         // whether another frame follows.
@@ -851,6 +906,11 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
             .queued(surface.frame_clock.now(), &surface.output);
         arm_present_watch(&handle, surface, node, crtc);
     } else {
+        if outcome == RenderOutcome::Failed {
+            surface.route.failed(route);
+            surface.compositor.reset_buffers();
+            surface.retry_frame = true;
+        }
         // Nothing reached KMS, so no vblank will fire. A timer at the
         // estimated presentation instant keeps the cycle honest: animations
         // tick at the refresh rate instead of as fast as the CPU can loop,
@@ -921,7 +981,15 @@ fn queue_estimated_vblank_timer(
         return;
     }
 
-    let duration = target_presentation_time.saturating_sub(surface.frame_clock.now());
+    let mut duration = target_presentation_time.saturating_sub(surface.frame_clock.now());
+    if surface.retry_frame {
+        duration = duration.max(
+            surface
+                .frame_clock
+                .refresh_interval()
+                .unwrap_or(Duration::from_millis(16)),
+        );
+    }
     match handle.insert_source(Timer::from_duration(duration), move |_, _, state| {
         on_estimated_vblank(state, node, crtc);
         TimeoutAction::Drop
@@ -985,14 +1053,17 @@ fn on_present_watch(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Tim
     {
         Some(remaining) => TimeoutAction::ToDuration(remaining),
         None => {
-            surface.present_watch.timer = None;
             if active && matches!(surface.redraw_state, RedrawState::WaitingForVBlank { .. }) {
                 tracing::warn!(
                     output = surface.output.name(),
                     "no page flip event came; rendering again"
                 );
                 surface.forget_lost_flip();
+                if surface.redraw_state.awaiting_flip() {
+                    return TimeoutAction::ToDuration(PATIENCE);
+                }
             }
+            surface.present_watch.timer = None;
             TimeoutAction::Drop
         }
     }
@@ -1013,25 +1084,15 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         return;
     };
 
-    match std::mem::take(&mut surface.redraw_state) {
-        // The token died with this firing.
-        RedrawState::WaitingForEstimatedVBlank(_) => {}
-        RedrawState::WaitingForEstimatedVBlankAndQueued(_) => {
-            surface.redraw_state = RedrawState::Queued;
-            return;
-        }
-        other => {
-            tracing::warn!(state = ?other, "estimated vblank in unexpected redraw state");
-            surface.redraw_state = other;
-            return;
-        }
-    }
-
-    if shell.is_animating_on(&surface.output)
+    let needs_frame = surface.retry_frame
+        || shell.is_animating_on(&surface.output)
         || surface.commit_timers_waiting
-        || surface.vrr_gate.is_pending()
+        || surface.vrr_gate.is_pending();
+    if !surface
+        .redraw_state
+        .presented(PresentationEvent::Estimated, needs_frame)
     {
-        surface.redraw_state = RedrawState::Queued;
+        tracing::debug!(state = ?surface.redraw_state, "ignoring stale estimated vblank");
     }
 }
 
@@ -1054,6 +1115,15 @@ pub fn on_vblank(
     let Some(surface) = device.surfaces.get_mut(&crtc) else {
         return;
     };
+    let needs_frame = shell.is_animating_on(&surface.output)
+        || surface.commit_timers_waiting
+        || surface.vrr_gate.is_pending();
+    if !surface
+        .redraw_state
+        .presented(PresentationEvent::VBlank, needs_frame)
+    {
+        return;
+    }
     surface
         .present_watch
         .presented(surface.frame_clock.now(), &surface.output);
@@ -1121,65 +1191,18 @@ pub fn on_vblank(
         }
         surface.frame_clock.presented(presentation_time);
     }
+}
 
-    let redraw_needed = match std::mem::take(&mut surface.redraw_state) {
-        RedrawState::WaitingForVBlank { redraw_needed } => redraw_needed,
-        other => {
-            // A late event for a flip that was given up as lost, or a
-            // spurious vblank from the driver. What is scheduled stays.
-            tracing::debug!(state = ?other, "vblank in unexpected redraw state");
-            surface.redraw_state = other;
-            return;
-        }
-    };
-
-    if redraw_needed
-        || shell.is_animating_on(&surface.output)
-        || surface.commit_timers_waiting
-        || surface.vrr_gate.is_pending()
-    {
-        surface.redraw_state = RedrawState::Queued;
-    }
+fn ready_to_submit(empty: bool, failed: bool) -> bool {
+    !empty && !failed
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn queue_from_idle_renders() {
-        assert!(matches!(RedrawState::Idle.queue(), RedrawState::Queued));
-    }
-
-    #[test]
-    fn queue_is_idempotent() {
-        assert!(matches!(RedrawState::Queued.queue(), RedrawState::Queued));
-    }
-
-    #[test]
-    fn queue_while_a_frame_is_in_flight_defers_to_the_vblank() {
-        // No double-render: the request rides the pending frame's vblank.
-        assert!(matches!(
-            RedrawState::WaitingForVBlank {
-                redraw_needed: false
-            }
-            .queue(),
-            RedrawState::WaitingForVBlank {
-                redraw_needed: true
-            }
-        ));
-    }
-
-    #[test]
-    fn queued_states_report_queued() {
-        assert!(RedrawState::Queued.is_queued());
-        assert!(!RedrawState::Idle.is_queued());
-        assert!(
-            !RedrawState::WaitingForVBlank {
-                redraw_needed: true
-            }
-            .is_queued(),
-            "a deferred redraw must wait for its vblank, not render now"
-        );
+    fn never_queue_an_unsynchronized_or_empty_frame() {
+        assert!(!super::ready_to_submit(false, true));
+        assert!(!super::ready_to_submit(true, false));
+        assert!(super::ready_to_submit(false, false));
     }
 }

@@ -111,7 +111,13 @@ mod tests {
     #[test]
     fn blurring_keeps_the_brightness() {
         let mut pixmap = Pixmap::new(64, 64).expect("size");
-        for (index, pixel) in pixmap.data_mut().chunks_exact_mut(4).enumerate() {
+        for (index, pixel) in pixmap
+            .data_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let level = (index * 37 % 101 + 77) as u8;
             pixel.copy_from_slice(&[level, level, level, u8::MAX]);
         }

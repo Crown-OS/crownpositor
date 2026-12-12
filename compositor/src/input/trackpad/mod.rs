@@ -17,7 +17,7 @@
 //! division of labour as scrolling, where the compositor routes and the client
 //! decides what the motion means.
 
-pub mod gestures;
+pub use crownpositor_input::gestures;
 
 use std::time::Duration;
 

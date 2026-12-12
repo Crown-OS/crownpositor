@@ -1,12 +1,13 @@
 use smithay::{
+    backend::renderer::{element::Id, utils::with_renderer_surface_state},
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     wayland::{
         compositor::{add_post_commit_hook, add_pre_commit_hook, with_states},
         shell::wlr_layer::{
-            Anchor, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState,
-            LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+            Anchor, KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface,
+            LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
         },
     },
 };
@@ -84,6 +85,9 @@ impl WlrLayerShellHandler for State {
             }
         }
 
+        if let Some(monitor) = self.shell.monitor_mut(&output) {
+            monitor.show_suja(&Id::from_wayland_resource(surface.wl_surface()), false);
+        }
         self.shell.refresh_usable(&output);
     }
 }
@@ -104,6 +108,17 @@ impl State {
 
             if let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL) {
                 layer.layer_surface().send_pending_configure();
+                // Suja changes keyboard interactivity on OverlayShow / OverlayHide.
+                if layer.namespace() == "crownos-suja-overlay"
+                    && let Some(monitor) = self.shell.monitor_mut(&output)
+                {
+                    let shown = layer.layer() == Layer::Overlay
+                        && layer.cached_state().keyboard_interactivity
+                            == KeyboardInteractivity::Exclusive
+                        && with_renderer_surface_state(surface, |state| state.buffer().is_some())
+                            .unwrap_or(false);
+                    monitor.show_suja(&Id::from_wayland_resource(surface), shown);
+                }
             }
         }
 

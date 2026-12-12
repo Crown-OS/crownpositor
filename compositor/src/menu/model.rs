@@ -72,6 +72,7 @@ impl Default for MenuItem {
 impl MenuItem {
     /// Whether this row can be clicked. A separator and a greyed-out item both
     /// answer `false`, which is the only thing the caller cares about.
+    #[cfg(test)]
     pub fn is_actionable(&self) -> bool {
         self.enabled && self.visible && self.kind != ItemKind::Separator
     }

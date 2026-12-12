@@ -1,0 +1,11 @@
+[package]
+name = "crownpositor-backend-winit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crownpositor-core = { path = "../core" }
+smithay.workspace = true
+crownos-config.workspace = true
+tracing.workspace = true
