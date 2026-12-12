@@ -10,6 +10,7 @@
 //! rectangle, with no display and no event loop.
 
 pub mod aspect;
+pub mod decoration;
 pub mod placement;
 pub mod snap;
 pub mod tiling;
@@ -17,7 +18,7 @@ pub mod tiling;
 use protocols::crownos_android_shell::AspectRatio;
 use smithay::utils::{Logical, Rectangle, Size};
 
-use crate::utils::id::WindowId;
+use crownpositor_core::id::WindowId;
 
 /// Which regime a workspace arranges its windows under.
 ///
@@ -177,8 +178,8 @@ pub(crate) fn split_rows(
     rects
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
     use super::*;
 
     pub fn area(w: i32, h: i32) -> Rectangle<i32, Logical> {

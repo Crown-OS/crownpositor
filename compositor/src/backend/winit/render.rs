@@ -84,22 +84,17 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         return Ok(released);
     };
 
-    let was_animating = shell.is_animating();
-    let dt = clock.tick();
-    let dt = debug_frames::fixed_dt().unwrap_or(dt);
-    shell.advance_animations(dt);
-    shell
-        .surface_animations
-        .advance(MonotonicClock::<Monotonic>::new().now().into());
-    let animating = shell.is_animating();
-    if !animating {
-        // Land the last frame on exact integers rather than resting a fraction
-        // of a pixel off, where the spring's epsilon stopped it.
-        shell.settle_animations();
-    }
-    let spinning = animating || std::env::var_os("CROWN_DEBUG_SPIN").is_some();
-    if repaint_animation(was_animating, spinning) {
-        winit.mark_all_dirty();
+    let dt = debug_frames::fixed_dt().unwrap_or_else(|| clock.tick());
+    let now = MonotonicClock::<Monotonic>::new().now().into();
+    let force = std::env::var_os("CROWN_DEBUG_SPIN").is_some();
+    let mut spinning = force;
+    for viewport in winit.viewports.iter_mut().filter(|v| v.is_connected()) {
+        let output = &viewport.output;
+        let was_animating = shell.is_animating_on(output);
+        shell.advance_output_animations(output, now, Some(dt));
+        let active = force || shell.is_animating_on(output);
+        viewport.dirty |= repaint_animation(was_animating, active);
+        spinning |= active;
     }
 
     let mut scene = Scene {

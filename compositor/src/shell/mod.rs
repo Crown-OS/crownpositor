@@ -7,7 +7,7 @@ mod animation_step;
 pub mod arrangement;
 pub mod chosen_placement;
 pub mod closing;
-pub mod decoration;
+pub use crownpositor_layout::decoration;
 pub mod dust;
 mod floating_drag;
 pub mod focus;

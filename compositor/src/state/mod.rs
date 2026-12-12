@@ -181,7 +181,7 @@ impl State {
 
     /// An agent output is drawn on the monitor that watches it and in the agent tiles of an
     /// open Space Control, which repaint only when asked once the glow stands still.
-    fn queue_redraw_for_agent_output(&mut self, output: &Output) {
+    pub(crate) fn queue_redraw_for_agent_output(&mut self, output: &Output) {
         let Some(agent) = self
             .shell
             .monitor(output)

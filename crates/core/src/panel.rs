@@ -1,7 +1,7 @@
 //! Telling a laptop's own panel from a monitor plugged into it, by the
 //! connector the kernel names it after.
 
-use crate::utils::head_name::unqualified;
+use crate::head_name::unqualified;
 
 const INTERNAL_INTERFACES: [&str; 3] = ["eDP", "LVDS", "DSI"];
 

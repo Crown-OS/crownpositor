@@ -71,12 +71,6 @@ impl WinitState {
         }
     }
 
-    fn mark_all_dirty(&mut self) {
-        for viewport in &mut self.viewports {
-            viewport.dirty = true;
-        }
-    }
-
     pub fn disabled_heads(&self) -> Vec<DisabledHead> {
         self.viewports
             .iter()

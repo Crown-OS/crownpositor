@@ -6,7 +6,7 @@
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::shell::decoration::Insets;
+use crate::decoration::Insets;
 
 /// Offset between successive cascaded windows.
 const CASCADE_STEP: i32 = 32;
@@ -279,7 +279,7 @@ fn center_in(within: Rectangle<i32, Logical>, size: Size<i32, Logical>) -> Point
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::testing::area;
+    use crate::testing::area;
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())

@@ -4,7 +4,7 @@ mod color;
 mod controls;
 mod handlers;
 mod input;
-mod layout;
+use crownpositor_layout as layout;
 mod logging;
 mod menu;
 mod rendering;

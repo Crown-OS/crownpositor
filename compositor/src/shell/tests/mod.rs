@@ -469,3 +469,33 @@ fn the_top_left_monitor_is_primary_without_a_panel() -> anyhow::Result<()> {
     assert_eq!(primary_name(&fixture).as_deref(), Some("DP-1"));
     Ok(())
 }
+
+#[test]
+fn physical_frames_leave_virtual_and_other_monitor_clocks_alone() -> anyhow::Result<()> {
+    use std::time::Duration;
+    let mut fixture = Fixture::new()?;
+    let physical = fixture.plug("DP-1", (1920, 1080));
+    let other = fixture.plug("DP-2", (1920, 1080));
+    let virtual_output =
+        fixture.plug_head(Head::physical("VIRT-1", (800, 600)).of_kind(OutputKind::Virtual));
+    let now = Duration::from_secs(3);
+    for output in [&other, &virtual_output] {
+        fixture
+            .shell
+            .monitor_mut(output)
+            .unwrap()
+            .tick_animation_clock(now);
+    }
+    fixture
+        .shell
+        .advance_output_animations(&physical, now + Duration::from_millis(16), None);
+    for output in [&other, &virtual_output] {
+        let dt = fixture
+            .shell
+            .monitor_mut(output)
+            .unwrap()
+            .tick_animation_clock(now + Duration::from_millis(7));
+        assert!((dt - 0.007).abs() < 1e-6);
+    }
+    Ok(())
+}

@@ -2,10 +2,8 @@
 
 use smithay::utils::{Logical, Rectangle};
 
-use crate::{
-    layout::{Direction, LayoutInput, LayoutOp, LayoutOutput, ResizeEdge, TileInfo, split_rows},
-    utils::id::WindowId,
-};
+use crate::{Direction, LayoutInput, LayoutOp, LayoutOutput, ResizeEdge, TileInfo, split_rows};
+use crownpositor_core::id::WindowId;
 
 const MIN_RATIO: f64 = 0.1;
 const MAX_RATIO: f64 = 0.9;
@@ -150,7 +148,7 @@ fn split_columns_by_ratio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Gaps, testing::*};
+    use crate::{Gaps, testing::*};
 
     const NO_GAPS: Gaps = Gaps { inner: 0, outer: 0 };
 

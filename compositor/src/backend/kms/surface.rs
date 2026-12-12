@@ -600,7 +600,6 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
         shell,
         common,
         config,
-        clock,
         input,
         text,
         capture,
@@ -661,9 +660,7 @@ fn render_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) -> Relea
     // "now": springs get sampled at display time, which is what keeps motion
     // velocity constant even when render times wobble.
     let target_presentation_time = surface.frame_clock.next_presentation_time();
-    shell.advance_shared_animations(clock.tick_to(target_presentation_time));
-    shell.advance_output_animations(&surface.output, target_presentation_time);
-    shell.surface_animations.advance(target_presentation_time);
+    shell.advance_output_animations(&surface.output, target_presentation_time, None);
     let animating = shell.is_animating_on(&surface.output);
 
     let mut renderer = match gpu_manager.renderer(

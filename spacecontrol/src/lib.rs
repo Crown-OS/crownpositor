@@ -10,7 +10,7 @@
 //! this crate rather than the other way round: the springs the overview runs on
 //! are the same ones tiles and the workspace viewport already use.
 
-pub mod animations;
+pub use crownpositor_animation::animations;
 pub mod interaction;
 pub mod layout;
 pub mod overview;

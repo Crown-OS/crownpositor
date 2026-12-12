@@ -7,7 +7,7 @@
 
 use smithay::utils::{Logical, Point, Rectangle};
 
-use crate::layout::Gaps;
+use crate::Gaps;
 
 /// How close to an edge the pointer must be, in logical pixels.
 const EDGE_REACH: f64 = 12.0;
@@ -170,7 +170,7 @@ fn split(extent: i32, gap: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::testing::area;
+    use crate::testing::area;
 
     const GAPS: Gaps = Gaps { inner: 8, outer: 8 };
     const NO_GAPS: Gaps = Gaps { inner: 0, outer: 0 };

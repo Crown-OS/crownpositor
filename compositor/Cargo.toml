@@ -24,6 +24,9 @@ features = [
 ]
 
 [dependencies]
+crownpositor-animation = { path = "../crates/animation" }
+crownpositor-layout = { path = "../crates/layout" }
+crownpositor-core = { path = "../crates/core" }
 config = { path = "../config" }
 depthcut = { path = "../depthcut" }
 lockscreen = { path = "../lockscreen", features = ["pam"] }
@@ -70,6 +73,7 @@ zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2
 # A `wlr-randr` stand-in for developing the output-management protocol, built
 # only for `examples/`. See `examples/wlr_outputs.rs`.
 [dev-dependencies]
+crownpositor-layout = { path = "../crates/layout", features = ["test-support"] }
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
 wayland-protocols = { version = "0.32", default-features = false, features = ["staging", "unstable", "client"] }

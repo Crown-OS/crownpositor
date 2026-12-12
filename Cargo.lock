@@ -393,7 +393,10 @@ dependencies = [
  "crownos-ipc",
  "crownos-protocols",
  "crownplugin-view",
+ "crownpositor-animation",
  "crownpositor-control",
+ "crownpositor-core",
+ "crownpositor-layout",
  "ddc",
  "ddc-i2c",
  "depthcut",
@@ -588,11 +591,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "crownpositor-animation"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "smithay",
+ "tracing",
+]
+
+[[package]]
 name = "crownpositor-control"
 version = "0.1.0"
 dependencies = [
  "crownos-ipc",
  "serde",
+]
+
+[[package]]
+name = "crownpositor-core"
+version = "0.1.0"
+dependencies = [
+ "smithay",
+]
+
+[[package]]
+name = "crownpositor-layout"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "crownpositor-core",
+ "protocols",
+ "smithay",
 ]
 
 [[package]]
@@ -2988,6 +3017,7 @@ name = "spacecontrol"
 version = "0.1.0"
 dependencies = [
  "config",
+ "crownpositor-animation",
  "smithay",
 ]
 
