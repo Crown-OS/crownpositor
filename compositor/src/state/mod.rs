@@ -7,7 +7,7 @@ mod app_icons;
 mod backend;
 mod brightness;
 pub mod clamshell;
-mod client;
+use crownpositor_wayland::client;
 mod common;
 mod config;
 pub mod consent_dialogs;
@@ -18,6 +18,7 @@ mod dispatch;
 mod display;
 mod dmem;
 pub mod driven_seat;
+mod frame;
 pub mod guest_seats;
 mod idle;
 mod input;
@@ -181,7 +182,7 @@ impl State {
 
     /// An agent output is drawn on the monitor that watches it and in the agent tiles of an
     /// open Space Control, which repaint only when asked once the glow stands still.
-    fn queue_redraw_for_agent_output(&mut self, output: &Output) {
+    pub(crate) fn queue_redraw_for_agent_output(&mut self, output: &Output) {
         let Some(agent) = self
             .shell
             .monitor(output)
@@ -251,7 +252,7 @@ impl State {
         let shell = Shell::try_new(&common.display_handle, &config.current)?;
         let visual_context_rules = config.current.visual_context.clone();
         let xwayland = Xwayland::start(&common.event_loop_handle);
-        let brightness = Brightness::start(&common.tasks);
+        let brightness = Brightness::start(&common.tasks, State::receive_brightness);
 
         let mut state = Self {
             common,

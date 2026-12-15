@@ -7,78 +7,70 @@
 //! On a backend with a frame clock for each output, a physical monitor's
 //! springs step only on that monitor's own frames. If a 60 Hz monitor stepped
 //! the springs of a 144 Hz monitor, the 144 Hz monitor would show motion at
-//! the 60 Hz presentation times and judder. A virtual output has no frame
-//! clock of its own, so each output that renders steps its springs.
+//! the 60 Hz presentation times and judder. Virtual outputs use their own requests or timer ticks.
 
 use std::time::Duration;
 
 use smithay::output::Output;
 
-use crate::shell::{Monitor, OutputId, Shell, morph::Choreography, output_kind::OutputKind};
+use crate::shell::{Monitor, OutputId, Shell, morph::Choreography};
 
 impl Shell {
-    /// Steps every spring by `dt`, for a backend that has one frame clock for
-    /// all its outputs.
-    pub fn advance_animations(&mut self, dt: f32) {
-        self.snap_previews.step(dt);
-        for monitor in &mut self.monitors {
-            step_monitor(monitor, dt, &self.choreography);
+    /// Use a nested backend's explicit delta when supplied. Physical and
+    /// virtual monitors otherwise follow their own presentation targets.
+    pub fn advance_output_animations(
+        &mut self,
+        output: &Output,
+        target: Duration,
+        delta: Option<f32>,
+    ) {
+        let Some(monitor) = self
+            .monitors
+            .iter_mut()
+            .find(|monitor| monitor.output() == output)
+        else {
+            return;
+        };
+        let id = monitor.id();
+        let dt = delta.unwrap_or_else(|| monitor.tick_animation_clock(target));
+        if self
+            .snap_previews
+            .get()
+            .is_some_and(|preview| preview.output() == id)
+        {
+            self.snap_previews.step(dt);
         }
-        self.relayout_window_controls(|_| true);
-    }
-
-    /// Steps the springs that are not on one monitor by `dt`.
-    pub fn advance_shared_animations(&mut self, dt: f32) {
-        self.snap_previews.step(dt);
-    }
-
-    /// Steps the springs that a frame of `output` shows to `target`, the
-    /// frame's presentation time: the springs of `output`'s own monitor and
-    /// of each virtual output. A monitor that stops moving lands on exact
-    /// integers.
-    pub fn advance_output_animations(&mut self, output: &Output, target: Duration) {
-        let mut stepped = Vec::new();
-        for monitor in &mut self.monitors {
-            if !steps_with(monitor, output) {
-                continue;
-            }
-            let dt = monitor.tick_animation_clock(target);
-            step_monitor(monitor, dt, &self.choreography);
-            if !monitor.is_animating() {
-                monitor.settle_animations();
-            }
-            stepped.push(monitor.id());
-        }
-        self.relayout_window_controls(|id| stepped.contains(&id));
-    }
-
-    /// Whether a spring anywhere is moving. Stops at the first one, because
-    /// this is asked once per frame to decide whether to schedule another.
-    pub fn is_animating(&self) -> bool {
-        self.shared_animations_move() || self.monitors.iter().any(Monitor::is_animating)
-    }
-
-    /// Whether a spring that a frame of `output` steps is moving, so that
-    /// `output` has to render another frame.
-    pub fn is_animating_on(&self, output: &Output) -> bool {
-        self.shared_animations_move()
-            || self
-                .monitors
-                .iter()
-                .any(|monitor| steps_with(monitor, output) && monitor.is_animating())
-    }
-
-    /// Lands every spring on exact integers once motion stops.
-    pub fn settle_animations(&mut self) {
-        for monitor in &mut self.monitors {
+        step_monitor(monitor, dt, &self.choreography);
+        if !monitor.is_animating() {
             monitor.settle_animations();
         }
+        self.relayout_window_controls(|owner| owner == id);
+        let mut animations = std::mem::take(&mut self.surface_animations);
+        animations.advance_matching(target, |surface| {
+            self.animation_output(surface) == Some(output)
+        });
+        self.surface_animations = animations;
     }
 
-    fn shared_animations_move(&self) -> bool {
+    fn animation_output(
+        &self,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> Option<&Output> {
+        self.output_for_surface(surface)
+            .or_else(|| self.focused_output())
+    }
+
+    pub fn is_animating_on(&self, output: &Output) -> bool {
         self.lock_screen.is_animating(std::time::Instant::now())
-            || self.snap_previews.is_animating()
-            || self.surface_animations.is_animating()
+            || self.monitor(output).is_some_and(|monitor| {
+                monitor.is_animating()
+                    || self.snap_previews.get().is_some_and(|preview| {
+                        preview.output() == monitor.id() && self.snap_previews.is_animating()
+                    })
+            })
+            || self
+                .surface_animations
+                .any_matching(|surface| self.animation_output(surface) == Some(output))
     }
 
     fn relayout_window_controls(&mut self, included: impl Fn(OutputId) -> bool) {
@@ -122,11 +114,6 @@ impl Monitor {
             }
         }
     }
-}
-
-/// Whether a frame of `output` steps the springs of `monitor`.
-fn steps_with(monitor: &Monitor, output: &Output) -> bool {
-    monitor.output() == output || monitor.config().kind == OutputKind::Virtual
 }
 
 fn step_monitor(monitor: &mut Monitor, dt: f32, choreography: &Choreography) {

@@ -75,7 +75,7 @@ impl Device {
         if api == GraphicsApi::Vulkan {
             match vulkan.map(|context| context.allocator_for_node(&self.render_node)) {
                 Some(Ok(allocator)) => {
-                    return CrownAllocator::Vulkan(DmabufAllocator(allocator));
+                    return CrownAllocator::Vulkan(Box::new(DmabufAllocator(allocator)));
                 }
                 Some(Err(err)) => {
                     tracing::warn!(%err, node = %self.render_node, "vulkan allocation unavailable, using GBM");

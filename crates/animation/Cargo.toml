@@ -1,0 +1,10 @@
+[package]
+name = "crownpositor-animation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+config = { path = "../../config" }
+smithay.workspace = true
+tracing.workspace = true

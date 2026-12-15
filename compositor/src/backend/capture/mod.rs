@@ -14,14 +14,14 @@ pub mod copy;
 pub mod copy_cursor;
 mod cursor;
 pub mod delivery;
-pub mod formats;
-mod nv12;
-mod pacing;
+pub use crownpositor_capture::formats;
+use crownpositor_capture::nv12;
+use crownpositor_capture::pacing;
 mod render;
 pub mod screencopy;
 mod session;
 pub mod source;
-pub mod sync;
+pub use crownpositor_capture::sync;
 
 use std::time::Duration;
 
@@ -76,6 +76,30 @@ pub struct CaptureState {
 }
 
 impl CaptureState {
+    /// GPU textures, advertised buffer constraints and explicit timelines are
+    /// context-bound. End those streams so clients can renegotiate cleanly.
+    pub fn renderer_lost(&mut self) {
+        for session in self.sessions.drain(..) {
+            session.protocol.stop(StopReason::RenderFailed);
+        }
+        for copy in self.copies.drain(..) {
+            for frame in copy.pending {
+                frame.fail(CaptureFailureReason::Stopped);
+            }
+            copy.session.stop();
+        }
+        for cursor in self.copy_cursors.drain(..) {
+            for frame in cursor.pending {
+                frame.fail(CaptureFailureReason::Stopped);
+            }
+            cursor.session.stop();
+        }
+        for pending in self.screencopies.pending.drain(..) {
+            pending.frame.fail();
+        }
+        *self = Self::default();
+    }
+
     /// Whether any capture may draw a frame soon, so sensitive windows must
     /// be known.
     pub fn is_active(&self) -> bool {

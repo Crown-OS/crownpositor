@@ -103,7 +103,7 @@ fn argb8888(image: RawImage) -> Pixels {
     let size = Size::from((image.width.max(0) as u32, image.height.max(0) as u32));
     let mut bytes = image.pixels;
     if image.format == Fourcc::Abgr8888 {
-        for pixel in bytes.chunks_exact_mut(4) {
+        for pixel in bytes.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
     }

@@ -38,6 +38,7 @@ const TRANSPARENT: [f32; 4] = [0.0; 4];
 #[derive(Debug, Default)]
 pub struct WarpCanvases {
     canvases: HashMap<WindowId, Canvas>,
+    pub(crate) wave: crownpositor_effects::rendering::wave::WaveCanvas,
     pub(super) carried: CarriedIcons,
 }
 
@@ -66,6 +67,7 @@ impl WarpCanvases {
     pub fn begin_frame(&mut self) {
         self.canvases
             .retain(|_, canvas| mem::take(&mut canvas.used));
+        self.wave.begin_frame();
         self.carried.begin_frame();
     }
 

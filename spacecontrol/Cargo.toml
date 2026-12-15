@@ -8,4 +8,5 @@ edition = "2024"
 workspace = true
 
 [dependencies]
+crownpositor-animation = { path = "../crates/animation" }
 config = { path = "../config" }

@@ -15,6 +15,7 @@ pub struct Interruption {
 pub struct Track {
     value: f32,
     motion: Option<Animation<f32>>,
+    last_sample: Option<Duration>,
 }
 
 impl Track {
@@ -22,6 +23,7 @@ impl Track {
         Self {
             value,
             motion: None,
+            last_sample: None,
         }
     }
 
@@ -46,6 +48,7 @@ impl Track {
         spring: Spring,
         start: Duration,
     ) -> Option<Interruption> {
+        self.last_sample = None;
         let Some(running) = self.motion else {
             self.motion = Some(Animation::new(
                 self.value,
@@ -67,7 +70,11 @@ impl Track {
     /// Samples the motion at `now`, returning the resting value on the frame it
     /// settles.
     pub fn advance(&mut self, now: Duration) -> Option<f32> {
+        if self.last_sample.is_some_and(|last| now <= last) {
+            return None;
+        }
         let sample = self.motion?.sample(now);
+        self.last_sample = Some(now);
         self.value = sample.value;
         if !sample.finished {
             return None;
@@ -85,6 +92,19 @@ mod tests {
 
     fn millis(offset: u64) -> Duration {
         START + Duration::from_millis(offset)
+    }
+
+    #[test]
+    fn a_migrating_surface_does_not_rewind_on_an_earlier_presentation_slot() {
+        let mut track = Track::resting(0.0);
+        track.animate(100.0, Spring::smooth(), START);
+        track.advance(millis(42));
+        let value = track.value();
+        track.advance(millis(30));
+        assert_eq!(track.value(), value);
+        assert_eq!(track.advance(millis(42)), None);
+        assert_eq!(track.advance(millis(5000)), Some(100.0));
+        assert_eq!(track.advance(millis(6000)), None);
     }
 
     #[test]

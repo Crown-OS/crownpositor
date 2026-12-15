@@ -99,6 +99,10 @@ impl State {
                         .ok()?
                         .texture(renderer.context_id())
                         .cloned()
+                        .map(|frame| {
+                            crate::rendering::snapshot::Snapshot::from_texture(frame)
+                                .store(renderer)
+                        })
                 })
             })
             .flatten();

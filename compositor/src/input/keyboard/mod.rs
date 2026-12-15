@@ -1,6 +1,6 @@
 mod overview_keys;
 mod repeat;
-pub mod xkb;
+pub use crownpositor_input::xkb;
 
 pub use repeat::HeldControl;
 

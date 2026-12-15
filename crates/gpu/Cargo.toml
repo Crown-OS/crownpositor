@@ -1,0 +1,10 @@
+[package]
+name = "crownpositor-gpu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+smithay = { workspace = true, features = ["backend_drm","backend_udev","backend_gbm","backend_vulkan","renderer_glow","renderer_multi","wayland_frontend"] }
+tracing.workspace = true
+thiserror.workspace = true

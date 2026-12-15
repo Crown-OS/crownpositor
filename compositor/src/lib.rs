@@ -1,14 +1,14 @@
 mod backend;
-mod brightness;
-mod color;
-mod controls;
+use crownpositor_color as color;
+use crownpositor_display::brightness;
+use crownpositor_session::controls;
 mod handlers;
 mod input;
-mod layout;
+use crownpositor_layout as layout;
 mod logging;
 mod menu;
 mod rendering;
-mod shaders;
+use crownpositor_effects::shaders;
 mod shell;
 mod state;
 mod utils;
@@ -53,42 +53,7 @@ pub fn run() -> anyhow::Result<Exit> {
     state.start_control_service();
 
     event_loop
-        .run(None, &mut state, |state| {
-            state.shell.refresh();
-            state.refresh_pointer_bounds();
-            // Both the renderer and the hit test read the menu geometry, so it
-            // is settled before either of them runs.
-            state.layout_menus();
-            // A layer surface that maps, changes its keyboard interactivity or
-            // goes away moves focus with no input event to hang the decision
-            // off, so the reconcile belongs here rather than at every mutation.
-            state.update_keyboard_focus();
-            state.update_pointer_focus();
-            state.refresh_idle_inhibit();
-            state.refresh_performance_hold();
-            state.confirm_session_lock();
-            state.refresh_lock_screen();
-            state.shell.popups.cleanup();
-            state.refresh_foreign_toplevels();
-            state.refresh_ext_workspaces();
-            state.refresh_workspace_mode();
-            state.refresh_output_info();
-            state.apply_software_dim();
-            state.refresh_preferred_descriptions();
-            // Windows that moved or closed during dispatch, by any request or event.
-            state.reconcile_driven_seats();
-            state.reconcile_agent_workspaces();
-            state.sync_window_directory();
-            state.refresh_virtual_output_titles();
-            // Frames queued during dispatch render here, after the burst of
-            // events that requested them has been fully drained.
-            backend::kms::redraw_queued_outputs(state);
-            backend::render_offscreen(state);
-            // After rendering, so springs that landed this frame are seen.
-            state.refresh_surface_visibility();
-            state.refresh_app_icons();
-            let _ = state.common.display_handle.flush_clients();
-        })
+        .run(None, &mut state, State::finish_dispatch)
         .with_context(|| "The event loop stopped unexpectedly")?;
     Ok(state.common.exit)
 }

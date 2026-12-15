@@ -10,34 +10,34 @@
 //! and Background, so a wallpaper would cover the desktop.
 
 mod agent_view;
-pub mod blur;
-pub mod color;
-pub mod corners;
+pub use crownpositor_color::conversions as color;
+pub use crownpositor_effects::rendering::blur;
+pub use crownpositor_renderer::corners;
 pub mod cursor;
 pub mod decorate;
-pub mod decoration;
+pub use crownpositor_effects::rendering::decoration;
 pub mod element;
-pub mod flood;
+pub use crownpositor_effects::rendering::flood;
 mod frame;
-pub mod framebuffer;
+pub use crownpositor_effects::rendering::framebuffer;
 pub mod fullscreen;
-pub mod glazed;
-pub mod gles;
+pub use crownpositor_effects::rendering::glazed;
+pub use crownpositor_effects::rendering::gles;
 pub mod lock;
 mod lock_glyph;
 pub mod lock_screen;
 mod morph;
-pub mod opaque;
+pub use crownpositor_effects::rendering::opaque;
 pub mod overview;
 mod painter;
 pub mod popup;
 pub mod rounded;
-pub mod shaded_sprite;
-pub mod snapshot;
+pub use crownpositor_effects::rendering::shaded_sprite;
+pub use crownpositor_renderer::snapshot;
 pub mod sources;
-pub mod surface_tree;
+pub use crownpositor_renderer::surface_tree;
 pub mod takeover_button;
-pub mod unstretched;
+pub use crownpositor_renderer::unstretched;
 pub mod warp;
 mod windowcontrol;
 
@@ -242,6 +242,23 @@ where
     // still draws over it.
     let overview_open = monitor.spacecontrol().is_visible();
     let view = monitor.agent_view().filter(|_| !overview_open);
+    let fullscreen = gaming::scanout_tile(monitor);
+    // Watching and fullscreen normally hide shell layers. Keep an open
+    // Suja prompt above either scene without raising unrelated panels.
+    if (view.and_then(AgentView::agent_output).is_some() || fullscreen.is_some())
+        && let Some(suja) = monitor.suja_surface()
+    {
+        revealed_layer_elements(
+            &mut elements,
+            monitor,
+            renderer,
+            decorator,
+            scale,
+            &[Layer::Overlay],
+            None,
+            Some(suja),
+        );
+    }
     if let Some(view) = view {
         agent_view::agent_view_elements(
             &mut elements,
@@ -295,7 +312,7 @@ where
     // A settled fullscreen window is all there is to see. Panels and
     // notifications stay hidden, so its buffer can go straight to a plane;
     // only a menu the user opened is drawn over it.
-    if let Some(tile) = gaming::scanout_tile(monitor) {
+    if let Some(tile) = fullscreen {
         menu_elements(
             &mut elements,
             shell,
@@ -345,6 +362,7 @@ where
         scale,
         &[Layer::Overlay],
         reveal.as_ref(),
+        None,
     );
     // A window lifting its icon out of a dock is drawn over it, so the icon
     // leaves the dock instead of sliding under its glass.
@@ -371,6 +389,7 @@ where
         scale,
         &[Layer::Top],
         reveal.as_ref(),
+        None,
     );
 
     // Above every window, below the panels: the preview is a hint about where
@@ -517,6 +536,9 @@ where
         .iter()
         .filter(|closing| stacking.draws(closing.tile(), effect))
     {
+        let Some(snapshot) = decorator.resolve_snapshot(renderer, closing.snapshot()) else {
+            continue;
+        };
         let tile = closing.tile();
         let radius = match tile.state() {
             WindowState::Fullscreen => 0.0,
@@ -526,7 +548,7 @@ where
             let request = WarpRequest {
                 shell,
                 tile,
-                content: morph::Content::Snapshot(closing.snapshot()),
+                content: morph::Content::Snapshot(&snapshot),
                 motion: Motion::Dust(dust),
                 scale,
                 offset,
@@ -541,7 +563,7 @@ where
                 let request = WarpRequest {
                     shell,
                     tile,
-                    content: morph::Content::Snapshot(closing.snapshot()),
+                    content: morph::Content::Snapshot(&snapshot),
                     motion: Motion::Liquid(morph),
                     scale,
                     offset,
@@ -558,7 +580,7 @@ where
                 shell,
                 tile,
                 morph,
-                morph::Content::Snapshot(closing.snapshot()),
+                morph::Content::Snapshot(&snapshot),
                 renderer,
                 decorator,
                 scale,
@@ -1161,8 +1183,7 @@ pub(crate) fn backdrop_elements<R, D>(
             surface,
             fingerprint,
             effects,
-            alpha,
-            strength,
+            EffectOpacity { alpha, strength },
         );
         return;
     }
@@ -1192,6 +1213,11 @@ pub(crate) fn backdrop_elements<R, D>(
     }
 }
 
+struct EffectOpacity {
+    alpha: f32,
+    strength: f32,
+}
+
 /// The `crownos_background_effects` half of [`backdrop_elements`].
 ///
 /// Shadows first and glass after, the reverse of how they stack: a shadow is
@@ -1205,8 +1231,7 @@ fn surface_effect_elements<R, D>(
     surface: &WlSurface,
     fingerprint: u64,
     effects: blur::SurfaceEffects,
-    alpha: f32,
-    strength: f32,
+    EffectOpacity { alpha, strength }: EffectOpacity,
 ) where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Clone + 'static,
@@ -1329,7 +1354,9 @@ pub(crate) fn layer_elements<R, D>(
     R::TextureId: Clone + 'static,
     D: TileDecorator<R>,
 {
-    revealed_layer_elements(elements, monitor, renderer, decorator, scale, layers, None);
+    revealed_layer_elements(
+        elements, monitor, renderer, decorator, scale, layers, None, None,
+    );
 }
 
 /// [`layer_elements`] with the bar and the dock slid and faded as a Takeover brings them
@@ -1343,6 +1370,7 @@ pub(crate) fn revealed_layer_elements<R, D>(
     scale: Scale<f64>,
     layers: &[Layer],
     reveal: Option<&ViewFrame>,
+    only: Option<&Id>,
 ) where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Clone + 'static,
@@ -1353,13 +1381,14 @@ pub(crate) fn revealed_layer_elements<R, D>(
 
     for layer in layers {
         for surface in map.layers_on(*layer).rev() {
-            if hidden_by_consent(&map, *layer, surface) {
+            let own = Id::from_wayland_resource(surface.wl_surface());
+            if only.is_some_and(|owner| owner != &own) || hidden_by_consent(&map, *layer, surface) {
                 continue;
             }
             let Some(mut geometry) = map.layer_geometry(surface) else {
                 continue;
             };
-            let alpha = match reveal {
+            let alpha = match reveal.filter(|_| monitor.suja_surface() != Some(&own)) {
                 Some(frame) => {
                     let anchor = surface.cached_state().anchor;
                     let dock = anchor.contains(Anchor::BOTTOM) && !anchor.contains(Anchor::TOP);
@@ -1394,8 +1423,29 @@ pub(crate) fn revealed_layer_elements<R, D>(
             let shading = decorator.glass(scale.x, GlassKind::Panel).shading;
             let effects =
                 blur::place_surface_effects(surface.wl_surface(), location, scale, clip, shading);
-            let glazed = effects.as_ref().and_then(|effects| effects.glazed);
-            let own = Id::from_wayland_resource(surface.wl_surface());
+            let wave = if let Some((owner, progress)) = monitor.suja_wave()
+                && owner == &own
+            {
+                // Suja puts its suggestion row above the bottom hint and margin.
+                // Keep the wave behind the prompt but above its blurred backdrop.
+                let area = agent_view::output_area(monitor, scale);
+                let inset = ((146.0 * scale.y).round() as i32).min(area.size.h / 2);
+                let request = crownpositor_effects::rendering::wave::WaveRequest {
+                    area,
+                    origin: (area.size.w / 2, area.size.h - inset).into(),
+                    progress,
+                    accent: None,
+                };
+                decorator.wave(renderer, request)
+            } else {
+                None
+            };
+            // Composited blur would draw the foreground and its glass in
+            // one pass, covering the wave. Split them only during the pulse.
+            let glazed = effects
+                .as_ref()
+                .and_then(|effects| effects.glazed)
+                .filter(|_| wave.is_none());
             let mut lift = None;
 
             for scaled in popups.into_iter().chain(tree) {
@@ -1430,6 +1480,10 @@ pub(crate) fn revealed_layer_elements<R, D>(
                     }
                     Glazing::Decorated(decorated) => elements.extend(decorated.map(tile)),
                 }
+            }
+
+            if let Some(wave) = wave {
+                elements.push(CrownElement::Tile(Wrap::from(wave)));
             }
 
             let out = &mut |element| elements.push(CrownElement::Tile(Wrap::from(element)));

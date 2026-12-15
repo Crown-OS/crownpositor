@@ -1,0 +1,18 @@
+[package]
+name = "crownpositor-input"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+config = { path = "../../config" }
+crownpositor-animation = { path = "../animation" }
+crownpositor-backend = { path = "../backend" }
+crownpositor-display = { path = "../display" }
+crownpositor-layout = { path = "../layout" }
+crownpositor-session = { path = "../session" }
+crownpositor-shell = { path = "../shell" }
+smithay = { workspace = true, features = ["wayland_frontend"] }
+crownos-config.workspace = true
+tracing.workspace = true
+thiserror.workspace = true

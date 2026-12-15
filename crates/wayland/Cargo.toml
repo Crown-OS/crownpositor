@@ -1,0 +1,12 @@
+[package]
+name = "crownpositor-wayland"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+protocols = { path = "../../protocols" }
+smithay = { workspace = true, features = ["wayland_frontend","desktop"] }
+crownos-config.workspace = true
+crownos-ipc.workspace = true
+tracing.workspace = true

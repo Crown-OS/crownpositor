@@ -113,12 +113,14 @@ use crate::{
 use crownos_config::schema::{Agents, Input, Scope as GrantScope};
 use wayland_server::Client;
 
+/// Fields prefixed with an underscore retain protocol globals for the
+/// display lifetime. Their dispatch handlers need no mutable state here.
 pub struct WaylandState {
     /// `crownos_agent_access_v1`. Privileged: a grant lets an app hand its
     /// whole UI to an AI agent.
     pub agent_access_state: AgentAccessState,
     /// `crownos_secret_input_v1`, for crownos-secretsd only.
-    pub secret_input_state: SecretInputState,
+    _secret_input_state: SecretInputState,
     /// Who answers `crownos_agent_access_v1` requests.
     pub agent_access_policy: AgentAccessPolicy,
     /// `crownos_plugin_host_v1`. Privileged: crownplugind's lock scene and
@@ -161,11 +163,11 @@ pub struct WaylandState {
     /// `wp_linux_drm_syncobj_manager_v1`, once the primary GPU is known to
     /// support timeline eventfds.
     pub drm_syncobj_state: Option<DrmSyncobjState>,
-    pub fifo_manager_state: FifoManagerState,
-    pub commit_timing_manager_state: CommitTimingManagerState,
-    pub fractional_scale_state: FractionalScaleManagerState,
+    _fifo_manager_state: FifoManagerState,
+    _commit_timing_manager_state: CommitTimingManagerState,
+    _fractional_scale_state: FractionalScaleManagerState,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
-    pub output_state: OutputManagerState,
+    _output_state: OutputManagerState,
     /// `zwlr_gamma_control_v1`. Privileged: a client holding it can make the
     /// screen unreadable.
     pub gamma_control_state: GammaControlState,
@@ -175,10 +177,10 @@ pub struct WaylandState {
     pub output_power_state: OutputPowerState,
     /// `zwp_pointer_gestures_v1`. Held only to keep the global alive — the
     /// events themselves go out through the seat's pointer.
-    pub pointer_gestures_state: PointerGesturesState,
-    pub pointer_constraints_state: PointerConstraintsState,
-    pub relative_pointer_state: RelativePointerManagerState,
-    pub presentation_state: PresentationState,
+    _pointer_gestures_state: PointerGesturesState,
+    _pointer_constraints_state: PointerConstraintsState,
+    _relative_pointer_state: RelativePointerManagerState,
+    _presentation_state: PresentationState,
     pub primary_selection_state: PrimarySelectionState,
     pub ext_data_control_state: ExtDataControlState,
     pub wlr_data_control_state: WlrDataControlState,
@@ -216,7 +218,7 @@ pub struct WaylandState {
     pub launches: Launches<Option<(OutputId, IconOrigin)>>,
     /// `crownos_surface_animation_v1`. Unprivileged: a client only animates
     /// its own subsurfaces. The running springs live on the shell.
-    pub surface_animation_state: SurfaceAnimationState,
+    _surface_animation_state: SurfaceAnimationState,
     /// `crownos_surface_visibility_v1`. Unprivileged: a client only learns
     /// about surfaces it owns.
     pub surface_visibility_state: SurfaceVisibilityState,
@@ -231,45 +233,45 @@ pub struct WaylandState {
     pub screencopy_state: ScreencopyState,
     /// `wp_security_context_v1`. Sandbox engines register a listener per app,
     /// and every client that connects through it loses the privileged globals.
-    pub security_context_state: SecurityContextState,
+    _security_context_state: SecurityContextState,
     pub seat_state: SeatState<State>,
     pub seat: Seat<State>,
     pub session_lock_manager_state: SessionLockManagerState,
     pub idle_notifier_state: IdleNotifierState<State>,
-    pub idle_inhibit_manager_state: IdleInhibitManagerState,
+    _idle_inhibit_manager_state: IdleInhibitManagerState,
     pub idle_inhibiting_surfaces: HashSet<WlSurface>,
     /// Every live `zwp_keyboard_shortcuts_inhibitor`, active only while its
     /// surface holds the keyboard.
     pub shortcuts_inhibitors: Vec<KeyboardShortcutsInhibitor>,
     pub shm_state: ShmState,
-    pub cursor_shape_manager_state: CursorShapeManagerState,
+    _cursor_shape_manager_state: CursorShapeManagerState,
     // pub wl_drm_state: Option<WlDrmState<Option<DrmNode>>>,
-    pub viewporter_state: ViewporterState,
-    pub content_type_state: ContentTypeState,
-    pub single_pixel_buffer_state: SinglePixelBufferState,
-    pub alpha_modifier_state: AlphaModifierState,
+    _viewporter_state: ViewporterState,
+    _content_type_state: ContentTypeState,
+    _single_pixel_buffer_state: SinglePixelBufferState,
+    _alpha_modifier_state: AlphaModifierState,
     pub xdg_activation_state: XdgActivationState,
-    pub tearing_control_state: TearingControlState,
-    pub tablet_manager_state: TabletManagerState,
+    _tearing_control_state: TearingControlState,
+    _tablet_manager_state: TabletManagerState,
     pub kde_decoration_state: KdeDecorationState,
-    pub xdg_decoration_state: XdgDecorationState,
+    _xdg_decoration_state: XdgDecorationState,
     /// `xdg_toplevel_drag_v1`: a window carried along by a drag-and-drop, as
     /// Chromium does with a tab torn out of its strip.
     pub xdg_toplevel_drag_state: XdgToplevelDragState,
     pub xdg_foreign_state: XdgForeignState,
     /// `wl_fixes`: lets a client destroy its `wl_registry`.
-    pub fixes_state: FixesState,
+    _fixes_state: FixesState,
     /// `zwp_text_input_v3`, the client half of IME. Chromium binds it by
     /// default.
-    pub text_input_state: TextInputManagerState,
+    _text_input_state: TextInputManagerState,
     /// The content purpose of each text input, which smithay does not keep.
     pub text_input_purposes: crate::state::text_input_purposes::TextInputPurposes,
     /// `zwp_input_method_v2`. Privileged: an input method sees every
     /// keystroke while it is active.
-    pub input_method_state: InputMethodManagerState,
+    _input_method_state: InputMethodManagerState,
     /// `zwp_virtual_keyboard_v1`, which fcitx5 types its unconsumed keys back
     /// through. Privileged: it types into any window.
-    pub virtual_keyboard_state: VirtualKeyboardManagerState,
+    _virtual_keyboard_state: VirtualKeyboardManagerState,
     // pub overlap_notify_state: OverlapNotifyState,
     // pub a11y_state: A11yState,
     // pub dbus_state: DBusState,
@@ -332,7 +334,7 @@ impl WaylandState {
             capture_privacy_state: CapturePrivacyState::new::<State>(display),
             keybind_state: KeybindState::new::<State>(display),
             agent_access_policy: AgentAccessPolicy::from_env(),
-            secret_input_state: SecretInputState::new::<State, _>(display, is_secrets_daemon),
+            _secret_input_state: SecretInputState::new::<State, _>(display, is_secrets_daemon),
             plugin_host_state: PluginHostState::new::<State, _>(display, is_privileged),
             // Everything the renderer can do, which the config then narrows
             // to what it will do — see
@@ -355,18 +357,18 @@ impl WaylandState {
             // TODO: `create_global` once the render node's formats are known.
             dmabuf_state: DmabufState::new(),
             drm_syncobj_state: None,
-            fifo_manager_state: FifoManagerState::new::<State>(display),
-            commit_timing_manager_state: CommitTimingManagerState::new::<State>(display),
-            fractional_scale_state: FractionalScaleManagerState::new::<State>(display),
+            _fifo_manager_state: FifoManagerState::new::<State>(display),
+            _commit_timing_manager_state: CommitTimingManagerState::new::<State>(display),
+            _fractional_scale_state: FractionalScaleManagerState::new::<State>(display),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<State>(display),
-            output_state: OutputManagerState::new_with_xdg_output::<State>(display),
+            _output_state: OutputManagerState::new_with_xdg_output::<State>(display),
             gamma_control_state: GammaControlState::new::<State, _>(display, is_privileged),
             output_management_state: OutputManagementState::new::<State, _>(display, is_privileged),
             output_power_state: OutputPowerState::new::<State, _>(display, is_privileged),
-            pointer_gestures_state: PointerGesturesState::new::<State>(display),
-            pointer_constraints_state: PointerConstraintsState::new::<State>(display),
-            relative_pointer_state: RelativePointerManagerState::new::<State>(display),
-            presentation_state: PresentationState::new::<State>(display, clock.id() as u32),
+            _pointer_gestures_state: PointerGesturesState::new::<State>(display),
+            _pointer_constraints_state: PointerConstraintsState::new::<State>(display),
+            _relative_pointer_state: RelativePointerManagerState::new::<State>(display),
+            _presentation_state: PresentationState::new::<State>(display, clock.id() as u32),
             ext_data_control_state: ExtDataControlState::new::<State, _>(
                 display,
                 Some(&primary_selection_state),
@@ -406,9 +408,9 @@ impl WaylandState {
             app_icons_state: AppIconsState::new::<State, _>(display, is_privileged),
             android_shell_state: AndroidShellState::new::<State, _>(display, android_peer),
             launches: Launches::default(),
-            surface_animation_state: SurfaceAnimationState::new::<State>(display),
+            _surface_animation_state: SurfaceAnimationState::new::<State>(display),
             surface_visibility_state: SurfaceVisibilityState::new::<State>(display),
-            security_context_state: SecurityContextState::new::<State, _>(display, is_privileged),
+            _security_context_state: SecurityContextState::new::<State, _>(display, is_privileged),
             seat_state,
             seat,
             session_lock_manager_state: SessionLockManagerState::new::<State, _>(
@@ -416,27 +418,27 @@ impl WaylandState {
                 is_privileged,
             ),
             idle_notifier_state: IdleNotifierState::new(display, loop_handle),
-            idle_inhibit_manager_state: IdleInhibitManagerState::new::<State>(display),
+            _idle_inhibit_manager_state: IdleInhibitManagerState::new::<State>(display),
             idle_inhibiting_surfaces: HashSet::new(),
             shortcuts_inhibitors: Vec::new(),
             shm_state: ShmState::new::<State>(display, shm_formats),
-            cursor_shape_manager_state: CursorShapeManagerState::new::<State>(display),
-            viewporter_state: ViewporterState::new::<State>(display),
-            content_type_state: ContentTypeState::new::<State>(display),
-            single_pixel_buffer_state: SinglePixelBufferState::new::<State>(display),
-            alpha_modifier_state: AlphaModifierState::new::<State>(display),
+            _cursor_shape_manager_state: CursorShapeManagerState::new::<State>(display),
+            _viewporter_state: ViewporterState::new::<State>(display),
+            _content_type_state: ContentTypeState::new::<State>(display),
+            _single_pixel_buffer_state: SinglePixelBufferState::new::<State>(display),
+            _alpha_modifier_state: AlphaModifierState::new::<State>(display),
             xdg_activation_state: XdgActivationState::new::<State>(display),
-            tearing_control_state: TearingControlState::new::<State>(display),
-            tablet_manager_state: TabletManagerState::new::<State>(display),
+            _tearing_control_state: TearingControlState::new::<State>(display),
+            _tablet_manager_state: TabletManagerState::new::<State>(display),
             kde_decoration_state: KdeDecorationState::new::<State>(display, KdeDefaultMode::Server),
-            xdg_decoration_state: XdgDecorationState::new::<State>(display),
+            _xdg_decoration_state: XdgDecorationState::new::<State>(display),
             xdg_toplevel_drag_state: XdgToplevelDragState::new::<State>(display),
             xdg_foreign_state: XdgForeignState::new::<State>(display),
-            fixes_state: FixesState::new::<State>(display),
-            text_input_state: TextInputManagerState::new::<State>(display),
+            _fixes_state: FixesState::new::<State>(display),
+            _text_input_state: TextInputManagerState::new::<State>(display),
             text_input_purposes: Default::default(),
-            input_method_state: InputMethodManagerState::new::<State, _>(display, is_privileged),
-            virtual_keyboard_state: VirtualKeyboardManagerState::new::<State, _>(
+            _input_method_state: InputMethodManagerState::new::<State, _>(display, is_privileged),
+            _virtual_keyboard_state: VirtualKeyboardManagerState::new::<State, _>(
                 display,
                 is_privileged,
             ),

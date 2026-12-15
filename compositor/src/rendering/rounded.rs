@@ -9,6 +9,7 @@
 //! program, draw, unbind. Without the unbind every element after it in the list
 //! would be drawn with rounded corners too.
 
+use crownpositor_effects::rendering::wave::{DistortionWave, WaveRequest};
 use smithay::{
     backend::renderer::{
         element::{
@@ -240,6 +241,7 @@ smithay::backend::renderer::element::render_elements! {
     Backdrop = BlurBackdrop,
     TitleBar = TitleBar,
     Border = WindowDecoration,
+    Wave = DistortionWave,
     AgentGlow = AgentGlow,
     Shadow = GlassShadow,
     Warp = WarpElement,
@@ -379,6 +381,14 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
             .map_or_else(Glass::default, |blur| blur.config.glass(scale, kind))
     }
 
+    fn resolve_snapshot(
+        &self,
+        renderer: &mut R,
+        handle: &crownpositor_shell::snapshot::SnapshotHandle,
+    ) -> Option<crate::rendering::snapshot::Snapshot> {
+        crate::rendering::snapshot::Snapshot::resolve(renderer.gles(), handle)
+    }
+
     fn snapshot(
         &mut self,
         renderer: &mut R,
@@ -408,6 +418,13 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
 
     fn border(&mut self, renderer: &mut R, border: Border) -> Option<Self::Element> {
         WindowDecoration::new(renderer.gles(), border).map(Decorated::Border)
+    }
+
+    fn wave(&mut self, renderer: &mut R, request: WaveRequest) -> Option<Self::Element> {
+        self.canvases
+            .wave
+            .prepare(renderer.gles(), request)
+            .map(Decorated::Wave)
     }
 
     fn agent_glow(&mut self, renderer: &mut R, glow: GlowRequest) -> Option<Self::Element> {

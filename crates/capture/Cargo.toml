@@ -1,0 +1,12 @@
+[package]
+name = "crownpositor-capture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+protocols = { path = "../../protocols" }
+crownpositor-effects = { path = "../effects" }
+smithay = { workspace = true, features = ["backend_drm","renderer_glow","wayland_frontend"] }
+tracing.workspace = true
+thiserror.workspace = true

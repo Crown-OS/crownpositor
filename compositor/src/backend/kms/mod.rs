@@ -11,23 +11,23 @@
 //! scanout buffers (GBM vs Vulkan); see [`crate::backend::render`] for the
 //! shape of that seam.
 
-pub mod crtc_pool;
+pub use crownpositor_backend_kms::crtc_pool;
 pub mod deep_color;
 pub mod device;
-pub mod feedback;
-pub mod hdr_signal;
+pub use crownpositor_backend_kms::feedback;
+pub use crownpositor_backend_kms::hdr_signal;
 pub mod head;
 pub mod head_names;
 pub mod lighting;
-pub mod present_watch;
-pub mod primary_gpu;
-pub mod props;
+pub use crownpositor_backend_kms::present_watch;
+pub use crownpositor_backend_kms::props;
+pub use crownpositor_gpu::primary_gpu;
 pub mod reconfigure;
 pub mod renderer;
 pub mod surface;
-pub mod tearing;
-pub mod vrr;
-pub mod vulkan;
+pub use crownpositor_backend_kms::tearing;
+pub use crownpositor_backend_kms::vrr;
+pub use crownpositor_gpu::vulkan;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -56,12 +56,11 @@ use smithay::{
     },
 };
 
-use crate::backend::kms::renderer::RendererState;
 pub use crate::backend::kms::surface::redraw_queued_outputs;
 pub use crate::backend::kms::{device::Device, vulkan::VulkanContext};
 use crate::utils::output_setting::output_setting;
 use crate::{
-    backend::render::{CrownRenderer, GraphicsApi, KmsGpuManager, KmsRenderer},
+    backend::render::{GraphicsApi, KmsGpuManager, KmsRenderer},
     state::{BackendState, Exit, State},
 };
 use smithay::reexports::drm::control::{connector, crtc};
@@ -103,12 +102,13 @@ pub struct KmsState {
     pub session: LibSeatSession,
     pub libinput: Libinput,
     pub gpu_manager: KmsGpuManager,
+    pub registry: crownpositor_gpu::registry::GpuRegistry,
+    force_primary: bool,
     /// Which API allocates scanout buffers. Fixed for the session.
     pub api: GraphicsApi,
     /// Present only when `api` is Vulkan *and* the instance came up.
     pub vulkan: Option<VulkanContext>,
-    /// The boot GPU: its render node is where client buffers should live and
-    /// where compositing for every output happens.
+    /// The default GPU for client buffers, capture and cross-device fallback.
     pub primary_node: DrmNode,
     pub primary_render_node: DrmNode,
     pub devices: HashMap<DrmNode, Device>,
@@ -122,8 +122,7 @@ pub struct KmsState {
 }
 
 impl KmsState {
-    /// A renderer targeting the primary GPU, which is where all compositing
-    /// happens (buffers on other GPUs get copied across by the multi-renderer).
+    /// A renderer targeting the primary GPU for import checks and offscreen work.
     pub fn primary_renderer(&mut self) -> Result<KmsRenderer<'_>, KmsError> {
         self.gpu_manager
             .single_renderer(&self.primary_render_node)
@@ -134,9 +133,13 @@ impl KmsState {
         &mut self,
         dmabuf: &smithay::backend::allocator::dmabuf::Dmabuf,
     ) -> bool {
-        self.primary_renderer()
-            .map(|mut renderer| renderer.import_dmabuf(dmabuf, None).is_ok())
-            .unwrap_or(false)
+        let imported = self
+            .primary_renderer()
+            .is_ok_and(|mut renderer| renderer.import_dmabuf(dmabuf, None).is_ok());
+        if imported {
+            self.registry.imported(dmabuf);
+        }
+        imported
     }
 
     /// Schedules a frame: flips each matching surface's state machine to
@@ -190,20 +193,24 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
     };
 
     // A seat with no GPU is not something this backend can drive.
-    let primary_path = primary_gpu::primary_gpu(&seat_name)
+    let primary_path = primary_gpu::ranked(&seat_name)
         .map_err(KmsError::Udev)?
+        .into_iter()
+        .next()
         .ok_or_else(|| KmsError::NoGpu {
             seat: seat_name.clone(),
         })?;
     let primary_node = DrmNode::from_path(&primary_path)
         .with_context(|| format!("not a DRM node: {}", primary_path.display()))?;
     let primary_render_node = render_node_for(primary_node);
-    tracing::info!(node = %primary_node, render = %primary_render_node, ?api, "primary GPU selected");
+    tracing::info!(node = %primary_node, render = %primary_render_node, ?api, "initial primary GPU candidate");
 
     state.backend = BackendState::Kms(Box::new(KmsState {
         session,
         libinput: libinput.clone(),
         gpu_manager,
+        registry: Default::default(),
+        force_primary: false,
         api,
         vulkan,
         primary_node,
@@ -226,7 +233,7 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
             Err(err) => tracing::warn!(%err, device_id, "udev listed a non-DRM device"),
         }
     }
-    replace_primary_that_failed_to_open(state)?;
+    select_primary(state)?;
     if let Some(kms) = state.backend.kms() {
         kms.cold_plug = false;
         kms.rename_heads_that_are_off();
@@ -369,35 +376,45 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Composites on another GPU that opened when the chosen one did not, so
-/// that a GPU without a working renderer does not stop the session.
-fn replace_primary_that_failed_to_open(state: &mut State) -> Result<(), KmsError> {
+/// Validate the renderer before publishing a primary. A DRM fd by itself
+/// says nothing about whether EGL can create a usable context.
+fn select_primary(state: &mut State) -> Result<(), KmsError> {
     let Some(kms) = state.backend.kms() else {
         return Ok(());
     };
-    if kms.devices.contains_key(&kms.primary_node) {
+    let seat = kms.session.seat();
+    let explicit_sync = state.wayland.drm_syncobj_state.is_some();
+    let ranked: Vec<_> = primary_gpu::ranked(&seat)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| DrmNode::from_path(path).ok())
+        .collect();
+    let mut nodes: Vec<_> = kms.devices.keys().copied().collect();
+    nodes.sort_by_key(|node| {
+        (
+            ranked.iter().position(|n| n == node).unwrap_or(usize::MAX),
+            node.dev_id(),
+        )
+    });
+    if explicit_sync {
+        nodes.retain(|node| supports_syncobj_eventfd(kms.devices[node].drm.device_fd()));
+    }
+    for node in nodes {
+        if let Err(err) = renderer::attach_renderer(state, node) {
+            tracing::warn!(%node,%err,"cannot composite on GPU, trying next candidate");
+            continue;
+        }
+        let Some(kms) = state.backend.kms() else {
+            break;
+        };
+        let device = &kms.devices[&node];
+        kms.force_primary = primary_gpu::requested_device() == Some(node);
+        kms.primary_node = node;
+        kms.primary_render_node = device.render_node;
+        tracing::info!(%node, "selected a working primary renderer");
         return Ok(());
     }
-    let Some(node) = kms.devices.keys().min_by_key(|node| node.dev_id()).copied() else {
-        return Err(KmsError::NoGpu {
-            seat: kms.session.seat(),
-        });
-    };
-    tracing::warn!(failed = %kms.primary_node, %node, "the chosen GPU did not open; compositing on another one");
-    kms.primary_node = node;
-    kms.primary_render_node = render_node_for(node);
-    renderer::attach_renderer(state, node)?;
-    if let Some(kms) = state.backend.kms() {
-        let driver = kms
-            .devices
-            .get(&node)
-            .and_then(|device| device.drm.get_driver().ok())
-            .map(|driver| driver.name().to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let render_node = kms.primary_render_node;
-        compile_effect_shaders(kms, render_node, &driver);
-    }
-    Ok(())
+    Err(KmsError::NoGpu { seat })
 }
 
 /// Picks up the monitors plugged in or out while another VT had the seat.
@@ -451,7 +468,7 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
 
     // `disable_connectors: true`: we own the full output configuration and
     // want a clean slate rather than whatever the boot splash left mapped.
-    let (drm, drm_notifier) = DrmDevice::new(fd.clone(), true).map_err(|source| KmsError::Drm {
+    let (drm, drm_notifier) = DrmDevice::new(fd, true).map_err(|source| KmsError::Drm {
         path: path.display().to_string(),
         source,
     })?;
@@ -461,18 +478,8 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
         .unwrap_or_default();
     tracing::info!(%node, driver, "DRM device opened, its outputs switched off");
 
-    // Only the primary GPU gets its renderer now: it composites every
-    // output. Another GPU gets one when a head on it lights up.
+    // Cold-plug collects all candidates before probing EGL in rank order.
     let render_node = render_node_for(node);
-    let is_primary = node == kms.primary_node;
-    let (gbm, renderer_state) = if is_primary {
-        let gbm = renderer::create_renderer(&mut kms.gpu_manager, fd, node, render_node)?;
-        compile_effect_shaders(kms, render_node, &driver);
-        (Some(gbm), RendererState::Attached)
-    } else {
-        (None, RendererState::Detached)
-    };
-
     let drm_token = handle
         .insert_source(drm_notifier, move |event, metadata, state| match event {
             DrmEvent::VBlank(crtc) => {
@@ -498,8 +505,8 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
             render_node,
             address: head_names::device_address(node),
             drm,
-            gbm,
-            renderer: renderer_state,
+            gbm: None,
+            renderer: renderer::RendererState::Detached,
             scanner: smithay_drm_extras::drm_scanner::DrmScanner::new(),
             heads: HashMap::new(),
             surfaces: HashMap::new(),
@@ -527,22 +534,6 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
         state.refresh_output_heads();
     }
     Ok(())
-}
-
-/// Effects compile once, on the GPU that composites; a failure degrades
-/// (square corners), never blocks the GPU from lighting up.
-fn compile_effect_shaders(kms: &mut KmsState, render_node: DrmNode, driver: &str) {
-    tracing::info!(%render_node, driver, "compiling effect shaders");
-    match kms.gpu_manager.single_renderer(&render_node) {
-        Ok(mut renderer) => {
-            if let Err(err) = renderer.compile_shaders() {
-                tracing::warn!(%err, %render_node, "failed to compile effect shaders");
-            }
-        }
-        Err(err) => {
-            tracing::warn!(%err, %render_node, "no renderer to compile shaders with");
-        }
-    }
 }
 
 /// Reconciles the device's head registry with what is physically plugged in,
@@ -867,18 +858,10 @@ fn assign_crtc(
 }
 
 fn device_removed(state: &mut State, node: DrmNode) {
-    if state
+    let was_primary = state
         .backend
         .kms()
-        .is_some_and(|kms| kms.primary_node == node)
-    {
-        tracing::error!(
-            %node,
-            "the primary GPU was removed; nothing is left to composite on, so the session ends"
-        );
-        state.common.end_session(Exit::Quit);
-        return;
-    }
+        .is_some_and(|kms| kms.primary_node == node);
     let handle = state.common.event_loop_handle.clone();
 
     // Tear down every monitor on this GPU first — that path also detaches
@@ -905,11 +888,23 @@ fn device_removed(state: &mut State, node: DrmNode) {
         handle.remove(token);
     }
     if attached {
-        kms.gpu_manager.as_mut().remove_node(&device.render_node);
+        renderer::detach(kms, device.render_node);
     }
     handle.remove(device.drm_token);
     let device_fd = device.drm.device_fd().device_fd();
     drop(device);
+    if was_primary {
+        // All events run on one loop, so no new render can begin until the
+        // replacement and every dependent global are ready.
+        state.capture.renderer_lost();
+        if let Err(err) = recover_primary(state) {
+            tracing::error!(%node, %err, "cannot migrate the compositor, requesting session restart");
+            state.common.end_session(Exit::RestartSession);
+        }
+    }
+    let Some(kms) = state.backend.kms() else {
+        return;
+    };
     // libseat keeps the device open until it is closed through the session.
     match TryInto::<std::os::fd::OwnedFd>::try_into(device_fd) {
         Ok(fd) => {
@@ -922,6 +917,39 @@ fn device_removed(state: &mut State, node: DrmNode) {
     kms.rename_heads_that_are_off();
     tracing::info!(%node, "GPU removed");
     state.refresh_output_heads();
+}
+
+fn recover_primary(state: &mut State) -> anyhow::Result<()> {
+    select_primary(state)?;
+    let kms = state.backend.kms().context("KMS unavailable")?;
+    let primary = kms.primary_render_node;
+    let formats = kms
+        .registry
+        .formats(primary)
+        .context("no primary formats")?
+        .clone();
+    let feedback = DmabufFeedbackBuilder::new(primary.dev_id(), formats).build()?;
+    let global = kms.dmabuf_global.as_ref().context("no DMA-BUF global")?;
+    anyhow::ensure!(
+        kms.dmabuf_feedback.is_some(),
+        "legacy DMA-BUF global cannot change formats"
+    );
+    state
+        .wayland
+        .dmabuf_state
+        .set_default_feedback(global, &feedback);
+    kms.dmabuf_feedback = Some(feedback);
+    if let Some(sync) = &mut state.wayland.drm_syncobj_state {
+        sync.update_device(kms.devices[&kms.primary_node].drm.device_fd().clone());
+    }
+    for device in kms.devices.values_mut() {
+        for surface in device.surfaces.values_mut() {
+            surface.change_primary(primary, &kms.registry)?;
+        }
+    }
+    state.configure_capture_sync();
+    tracing::info!(%primary,"compositor migrated to a surviving GPU");
+    Ok(())
 }
 
 /// Advertises explicit sync when the primary GPU can wait on timeline points.

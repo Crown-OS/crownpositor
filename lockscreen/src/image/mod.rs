@@ -93,7 +93,7 @@ fn decode_raster(bytes: &[u8]) -> Result<Pixmap, ImageError> {
     let rgba = limited_reader(bytes)?.decode()?.into_rgba8();
     let (width, height) = rgba.dimensions();
     let mut data = rgba.into_raw();
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         for channel in &mut pixel[..3] {
             *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
@@ -179,7 +179,7 @@ pub fn darken(pixmap: &mut Pixmap, amount: f32) {
     }
     let keep = (1.0 - amount.clamp(0.0, 1.0)) * 255.0;
     let keep = keep.round() as u32;
-    for pixel in pixmap.data_mut().chunks_exact_mut(4) {
+    for pixel in pixmap.data_mut().as_chunks_mut::<4>().0 {
         for channel in &mut pixel[..3] {
             *channel = ((u32::from(*channel) * keep + 127) / 255) as u8;
         }

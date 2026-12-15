@@ -1,33 +1,30 @@
-pub mod affine;
 pub mod app_icon;
-pub mod app_key;
-pub mod client_identity;
+pub use crownpositor_wayland::client_identity;
 pub mod consent_dialog;
 pub mod consent_questions;
 pub mod consent_surface;
 pub mod constraint_region;
 pub mod development_override;
-pub mod edid;
-pub mod geometry;
-pub mod head_name;
-pub mod id;
+pub use crownpositor_core::edid;
+pub use crownpositor_core::geometry;
+pub use crownpositor_core::head_name;
+pub use crownpositor_core::id;
 pub mod mime_class;
-pub mod mode;
+pub use crownpositor_core::mode;
 pub mod output_setting;
-pub mod panel;
-pub mod pixels;
-pub mod privilege;
-pub mod process_env;
+pub use crownpositor_core::panel;
+pub use crownpositor_core::pixels;
+pub use crownpositor_session::process_env;
+pub use crownpositor_wayland::privilege;
 pub mod raster;
-pub mod region;
-pub mod runtime;
-pub mod scale;
+pub mod runtime {
+    pub type TaskSender = crownpositor_session::runtime::TaskSender<crate::state::State>;
+}
+pub use crownpositor_core::scale;
 pub mod secrets_daemon;
-pub mod squircle;
-pub mod surface;
-pub mod syncobj;
+pub use crownpositor_wayland::surface;
 pub mod token;
-pub mod xdg;
+pub use crownpositor_session::xdg;
 
 #[allow(unused_imports)]
 pub use id::{OutputId, WindowId, WorkspaceId};

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use smithay::{
+    backend::renderer::element::Id as SurfaceId,
     output::{Mode, Output, PhysicalProperties, Scale},
     reexports::wayland_server::backend::GlobalId,
     utils::{Logical, Point, Rectangle, Size, Transform},
@@ -15,7 +16,7 @@ use super::workspace_scope::MAX_WORKSPACES;
 use crate::{
     color::output::OutputColor,
     layout::{Gaps, WorkspaceMode},
-    shell::agent_view::{AgentView, ControlGlow},
+    shell::agent_view::{AgentView, ControlGlow, WAVE_SECONDS},
     shell::{chosen_placement::ChosenPlacement, output_kind::OutputKind},
     shell::{overview::SpaceControl, windowcontrol::WindowControl},
     shell::{
@@ -62,7 +63,6 @@ pub struct OutputDescriptor {
     pub current: Mode,
     /// Winit needs `Flipped180`; DRM passes the panel's native orientation.
     pub native_transform: Transform,
-    pub refresh_interval: Option<Duration>,
     pub serial: Option<String>,
     /// Present on KMS when the panel returned a parsable EDID. Carries the
     /// colorimetry and HDR capability that colour management needs, and the
@@ -96,7 +96,6 @@ pub struct OutputConfig {
     pub scale: Scale,
     pub transform: Transform,
     pub position: smithay::utils::Point<i32, Logical>,
-    pub refresh_interval: Option<Duration>,
     /// Overrides the compositor-wide default for workspaces created here.
     pub default_mode: Option<WorkspaceMode>,
     /// What the panel said about itself. See [`OutputDescriptor::edid`].
@@ -177,6 +176,9 @@ pub struct Monitor {
     color: OutputColor,
     /// An agent workspace the user watches here, or the Takeover leaving it.
     agent_view: Option<AgentView>,
+    /// Suja keeps its layer mapped while hidden. Keep the elapsed time even
+    /// after the wave ends so suggestion updates cannot restart it.
+    suja: Option<(SurfaceId, f32)>,
     /// The glow while an agent acts on a window on this monitor.
     control_glow: Option<ControlGlow>,
     /// How many agent workspace tiles Space Control shows after the previews.
@@ -216,6 +218,7 @@ impl Monitor {
             window_control: WindowControl::default(),
             color: OutputColor::new(hdr_capable),
             agent_view: None,
+            suja: None,
             control_glow: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
@@ -462,6 +465,34 @@ impl Monitor {
         result
     }
 
+    pub fn show_suja(&mut self, surface: &SurfaceId, visible: bool) {
+        let same = self.suja.as_ref().is_some_and(|(s, _)| s == surface);
+        if visible && !same {
+            self.suja = Some((surface.clone(), 0.0));
+        } else if !visible && same {
+            self.suja = None;
+        }
+    }
+
+    pub fn suja_surface(&self) -> Option<&SurfaceId> {
+        self.suja.as_ref().map(|(surface, _)| surface)
+    }
+
+    pub fn suja_wave(&self) -> Option<(&SurfaceId, f32)> {
+        let (surface, elapsed) = self.suja.as_ref()?;
+        (*elapsed < WAVE_SECONDS).then_some((surface, *elapsed / WAVE_SECONDS))
+    }
+
+    pub fn wave_active(&self) -> bool {
+        self.suja_wave().is_some()
+            || (!self.spacecontrol.is_visible()
+                && self
+                    .agent_view
+                    .as_ref()
+                    .and_then(AgentView::wave_progress)
+                    .is_some())
+    }
+
     pub fn agent_view(&self) -> Option<&AgentView> {
         self.agent_view.as_ref()
     }
@@ -499,6 +530,9 @@ impl Monitor {
     }
 
     pub(super) fn step_agent_overlays(&mut self, dt: f32) {
+        if let Some((_, elapsed)) = &mut self.suja {
+            *elapsed = (*elapsed + dt).min(WAVE_SECONDS);
+        }
         if let Some(view) = &mut self.agent_view {
             view.step(dt);
             if view.is_done() {
@@ -518,6 +552,7 @@ impl Monitor {
             .as_ref()
             .is_some_and(AgentView::is_animating)
             || self.control_glow.is_some()
+            || self.suja_wave().is_some()
     }
 
     pub fn window_control(&self) -> &WindowControl {
@@ -814,6 +849,7 @@ impl Monitor {
         true
     }
 
+    #[cfg(test)]
     pub fn default_mode(&self) -> WorkspaceMode {
         self.default_mode
     }
@@ -989,7 +1025,6 @@ mod tests {
                 scale: Scale::Integer(1),
                 transform: Transform::Normal,
                 position: (0, 0).into(),
-                refresh_interval: None,
                 default_mode: None,
                 edid: None,
                 vrr: Vrr::OnDemand,
@@ -1009,6 +1044,7 @@ mod tests {
             window_control: WindowControl::default(),
             color: OutputColor::new(false),
             agent_view: None,
+            suja: None,
             control_glow: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
@@ -1021,6 +1057,32 @@ mod tests {
             ));
         }
         monitor
+    }
+
+    #[test]
+    fn suja_starts_once_per_show_and_cancels_on_hide() {
+        let mut display = monitor(1);
+        let owner = SurfaceId::new();
+        let other = SurfaceId::new();
+        display.show_suja(&owner, false);
+        assert!(!display.wave_active());
+        display.show_suja(&owner, true);
+        display.step_agent_overlays(WAVE_SECONDS * 0.5);
+        display.show_suja(&owner, true);
+        display.show_suja(&other, false);
+        assert_eq!(display.suja_wave(), Some((&owner, 0.5)));
+        display.step_agent_overlays(WAVE_SECONDS);
+        display.show_suja(&owner, true);
+        assert_eq!(display.suja_surface(), Some(&owner));
+        assert!(!display.agent_overlays_animate());
+        assert!(!display.wave_active());
+
+        display.show_suja(&owner, false);
+        display.show_suja(&owner, true);
+        assert_eq!(display.suja_wave(), Some((&owner, 0.0)));
+        display.show_suja(&owner, false);
+        assert!(display.suja_surface().is_none());
+        assert!(!display.wave_active());
     }
 
     #[test]

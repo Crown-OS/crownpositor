@@ -1,0 +1,11 @@
+[package]
+name = "crownpositor-color"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+config = { path = "../../config" }
+protocols = { path = "../../protocols" }
+smithay = { workspace = true, features = ["wayland_frontend"] }
+tracing.workspace = true

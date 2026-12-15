@@ -170,7 +170,9 @@ impl State {
         // stands in for the frame it never got to show.
         let snapshot = self
             .backend
-            .with_gles(|renderer| Snapshot::capture(renderer, &window, scale))
+            .with_gles(|renderer| {
+                Snapshot::capture(renderer, &window, scale).map(|snapshot| snapshot.store(renderer))
+            })
             .flatten()
             .or_else(|| {
                 let frame = self.shell.last_frame(id).cloned();
@@ -179,7 +181,7 @@ impl State {
                     kept = frame.is_some(),
                     "the window is gone; it closes from its last frame"
                 );
-                frame.map(Snapshot::from_texture)
+                frame
             });
         let Some(snapshot) = snapshot else {
             return false;

@@ -24,6 +24,22 @@ features = [
 ]
 
 [dependencies]
+crownpositor-capture = { path = "../crates/capture" }
+crownpositor-wayland = { path = "../crates/wayland" }
+crownpositor-input = { path = "../crates/input" }
+crownpositor-display = { path = "../crates/display" }
+crownpositor-session = { path = "../crates/session" }
+crownpositor-renderer = { path = "../crates/renderer" }
+crownpositor-effects = { path = "../crates/effects" }
+crownpositor-color = { path = "../crates/color" }
+crownpositor-backend-winit = { path = "../crates/backend-winit" }
+crownpositor-backend-kms = { path = "../crates/backend-kms" }
+crownpositor-backend = { path = "../crates/backend" }
+crownpositor-gpu = { path = "../crates/gpu" }
+crownpositor-shell = { path = "../crates/shell" }
+crownpositor-animation = { path = "../crates/animation" }
+crownpositor-layout = { path = "../crates/layout" }
+crownpositor-core = { path = "../crates/core" }
 config = { path = "../config" }
 depthcut = { path = "../depthcut" }
 lockscreen = { path = "../lockscreen", features = ["pam"] }
@@ -40,7 +56,6 @@ anyhow = { workspace = true }
 getrandom = "0.3"
 thiserror = { workspace = true }
 calloop = { workspace = true }
-parking_lot = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 smithay-drm-extras = { workspace = true }
@@ -50,26 +65,19 @@ tracing-journald = { workspace = true }
 tracing-subscriber = { workspace = true }
 wayland-server = { workspace = true }
 tiny-skia = { version = "0.12.0", features = ["png-format"] }
-skrifa = "0.40"
 # XCursor theme lookup and file parsing, so `rendering::cursor` only has to
 # decide *which* shape to draw, not how to find or decode it.
 xcursor = "0.3.11"
-cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig", "sys-locale"] }
 futures-util = { version = "0.3.34", default-features = false }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-# DDC/CI on one known `/dev/i2c-N`. ddc-hi cannot open a single bus, and its
-# enumeration pulls in a second udev.
-ddc = "0.2.2"
-ddc-i2c = { version = "0.2.2", default-features = false, features = ["with-linux"] }
 wayland-protocols-plasma = { version = "0.3", default-features = false, features = ["server"] }
 resvg = { version = "0.48.1", default-features = false }
-# SO_PEERCRED, to tell the Android runtime daemon by its executable as it connects.
-rustix = { version = "1.1", default-features = false, features = ["net", "std"] }
 zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # A `wlr-randr` stand-in for developing the output-management protocol, built
 # only for `examples/`. See `examples/wlr_outputs.rs`.
 [dev-dependencies]
+crownpositor-layout = { path = "../crates/layout", features = ["test-support"] }
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
 wayland-protocols = { version = "0.32", default-features = false, features = ["staging", "unstable", "client"] }

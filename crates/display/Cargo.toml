@@ -1,0 +1,20 @@
+[package]
+name = "crownpositor-display"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crownpositor-core = { path = "../core" }
+crownpositor-session = { path = "../session" }
+crownpositor-color = { path = "../color" }
+tracing.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+thiserror.workspace = true
+ddc = "0.2.2"
+ddc-i2c = { version = "0.2.2", default-features = false, features = ["with-linux"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+parking_lot.workspace = true
+tempfile = "3.27.0"
