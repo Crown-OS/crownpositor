@@ -191,8 +191,12 @@ fn render_single(
                 age,
             );
             capture.mark_output_damaged(&viewport.output);
+            damage
+        } else {
+            // Only drawing makes the surface current for the swap, so a frame
+            // with nothing new still draws it all, as `render_split` does.
+            draw_viewport(renderer, &mut framebuffer, 0, viewport, scene)?
         }
-        damage
     };
     submit_window(winit, damage)?;
     Ok(vec![0])
