@@ -33,6 +33,7 @@ use smithay::{
 };
 
 use crate::{
+    color::pipeline::{OutputEncoding, SurfaceTransform},
     rendering::{
         blur::{GlassHandoff, LiftedGlass, bind_scene},
         decorate::Outline,
@@ -40,7 +41,9 @@ use crate::{
         gles::GlesBacked,
         opaque,
     },
-    shaders::{glazed::GlazedShader, rounded_corner::RoundedCornerShader},
+    shaders::{
+        color::ColorConvertShader, glazed::GlazedShader, rounded_corner::RoundedCornerShader,
+    },
     utils::region,
 };
 
@@ -70,6 +73,8 @@ pub struct Glazed<E> {
     handoff: GlassHandoff,
     /// Where opaque glass in front took this glass over, output-local.
     occluders: Vec<Rectangle<i32, Physical>>,
+    /// Set when `program` is the colour-converting variant.
+    color: Option<(SurfaceTransform, OutputEncoding)>,
 }
 
 impl<E> Glazed<E> {
@@ -88,7 +93,15 @@ impl<E> Glazed<E> {
             outline,
             handoff,
             occluders,
+            color: None,
         }
+    }
+
+    /// Converts the surface to `output` on its way onto the glass. `program`
+    /// must then be the converting variant.
+    pub fn converting(mut self, transform: SurfaceTransform, output: OutputEncoding) -> Self {
+        self.color = Some((transform, output));
+        self
     }
 
     /// `damage`, element-local, split by what lies under it: the glass the
@@ -142,6 +155,9 @@ impl<E> Glazed<E> {
         )
         .into();
         uniforms.extend(GlazedShader::scene_values(lifted.is_some()));
+        if let Some((transform, output)) = self.color {
+            uniforms.extend(ColorConvertShader::uniform_values(transform, &output));
+        }
         match lifted {
             Some(lifted) => {
                 uniforms.extend(lifted.uniforms.iter().cloned());

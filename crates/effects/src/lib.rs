@@ -4,10 +4,19 @@ pub mod shaders;
 pub mod utils;
 use crownpositor_color as color;
 use shaders::{
-    agent_glow::AgentGlowShader, blur::BlurShaders, border::BorderShader,
-    color::ColorConvertShader, flood::FloodShader, glazed::GlazedShader,
-    lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader, shadow::ShadowShader,
-    sprite_blur::SpriteBlurShader, title_bar::TitleBarShader, warp::WarpShaders, wave::WaveShader,
+    agent_glow::AgentGlowShader,
+    blur::BlurShaders,
+    border::BorderShader,
+    color::ColorConvertShader,
+    flood::FloodShader,
+    glazed::{GlazedConvertShader, GlazedShader},
+    lock_glyph::LockGlyphShader,
+    rounded_corner::RoundedCornerShader,
+    shadow::ShadowShader,
+    sprite_blur::SpriteBlurShader,
+    title_bar::TitleBarShader,
+    warp::WarpShaders,
+    wave::WaveShader,
 };
 
 use crownpositor_gpu::RenderInitError;
@@ -37,7 +46,8 @@ pub fn compile_shaders(renderer: &mut GlesRenderer) -> Result<(), RenderInitErro
         LockGlyphShader,
         FloodShader,
         TitleBarShader,
-        GlazedShader
+        GlazedShader,
+        GlazedConvertShader
     );
     if failures.is_empty() {
         Ok(())

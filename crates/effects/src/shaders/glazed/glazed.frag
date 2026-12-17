@@ -70,6 +70,12 @@ float rounded_box(in vec2 p, in vec2 b, in vec4 r);
 float glass_edge(vec2 p, vec2 size, float radius, out vec2 normal, out float aa);
 vec3 glass(vec2 p, float distance, vec2 normal, float aa);
 
+#if defined(COLOR_CONVERT)
+// Defined in `shaders/color/color_convert.glsl`, appended to the variant that
+// converts a described surface into the output's encoding.
+vec4 convert_color(vec4 premultiplied);
+#endif
+
 vec4 scene_texel(vec2 uv) {
     return texture2D(scene_tex, uv);
 }
@@ -122,6 +128,11 @@ void main() {
 
 #if defined(NO_ALPHA)
     color = vec4(color.rgb, 1.0);
+#endif
+
+#if defined(COLOR_CONVERT)
+    // Before the glass goes under it: the scene is in the output's encoding.
+    color = convert_color(color);
 #endif
 
     // The window's own clip, as `rounded_corner.frag` cuts it.

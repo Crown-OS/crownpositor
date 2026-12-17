@@ -47,8 +47,11 @@ use crate::{
         warp::{self, ResizeBlurRequest, WarpCanvases, WarpElement, WarpRequest},
     },
     shaders::{
-        color::ColorConvertShader, flood::FloodShader, glazed::GlazedShader,
-        lock_glyph::LockGlyphShader, rounded_corner::RoundedCornerShader,
+        color::ColorConvertShader,
+        flood::FloodShader,
+        glazed::{GlazedConvertShader, GlazedShader},
+        lock_glyph::LockGlyphShader,
+        rounded_corner::RoundedCornerShader,
         sprite_blur::SpriteBlurShader,
     },
 };
@@ -317,17 +320,21 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
         radius: [f32; 4],
         glaze: Glaze,
     ) -> Glazing<Self::Element> {
-        // The glazed program cannot convert colour, so a described surface is
-        // decorated instead and its glass drawn under it the old way.
-        let glazed =
-            GlazedShader::get(renderer.gles()).filter(|_| self.colors.get(element.id()).is_none());
-        let Some(program) = glazed else {
+        let conversion = self.colors.get(element.id());
+        let program = match conversion {
+            Some(_) => GlazedConvertShader::get(renderer.gles()),
+            None => GlazedShader::get(renderer.gles()),
+        };
+        let Some(program) = program else {
             return Glazing::Decorated(self.decorate(renderer, element, shape, radius));
         };
+        let description = conversion.map_or(0, |conversion| conversion.description);
         let clip = Clip {
             shape,
             radius,
-            reshaped: self.corners.reshaped(element.id(), shape.size, radius, 0),
+            reshaped: self
+                .corners
+                .reshaped(element.id(), shape.size, radius, description),
         };
         let handoff = GlassHandoff::default();
         let lift = glaze
@@ -338,15 +345,13 @@ impl<R: GlesBacked> TileDecorator<R> for GlesDecorator<'_> {
         let occluders = lift
             .as_ref()
             .map_or_else(Vec::new, |lift| lift.occluders().to_vec());
+        let glazed = Glazed::new(element, program, clip, glaze.outline, handoff, occluders);
+        let glazed = match conversion {
+            Some(conversion) => glazed.converting(conversion.transform, *self.colors.output()),
+            None => glazed,
+        };
         Glazing::Glazed {
-            surface: Decorated::Glazed(Glazed::new(
-                element,
-                program,
-                clip,
-                glaze.outline,
-                handoff,
-                occluders,
-            )),
+            surface: Decorated::Glazed(glazed),
             lift: lift.map(Decorated::Backdrop),
         }
     }

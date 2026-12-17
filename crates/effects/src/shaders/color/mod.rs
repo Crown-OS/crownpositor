@@ -9,14 +9,14 @@ use crate::{
 
 const DEFINES_MARKER: &str = "//_DEFINES_";
 
-/// The rounded-corner program with colour conversion fused in.
+/// `shader` with colour conversion fused in.
 ///
 /// Fused rather than run as a second pass: `override_default_tex_program` is
 /// one program per draw, so a separate colour pass would mean drawing every
-/// described window twice. It keeps the corner clip and the area filter, so a
+/// described window twice. Everything else `shader` does is kept, so a
 /// converted window is shaped and sampled exactly like any other.
-pub fn color_convert_source() -> String {
-    let converting = CLIPPING_SHADER.replacen(
+pub(crate) fn converting(shader: &str) -> String {
+    let converting = shader.replacen(
         DEFINES_MARKER,
         &format!("#define COLOR_CONVERT\n{DEFINES_MARKER}"),
         1,
@@ -24,12 +24,25 @@ pub fn color_convert_source() -> String {
     converting + include_str!("./color_convert.glsl")
 }
 
+/// The rounded-corner program with colour conversion fused in.
+pub fn color_convert_source() -> String {
+    converting(CLIPPING_SHADER)
+}
+
 pub struct ColorConvertShader(pub GlesTexProgram);
 
 impl ColorConvertShader {
     fn uniforms() -> Vec<UniformName<'static>> {
-        let mut uniforms = RoundedCornerShader::uniforms().to_vec();
-        uniforms.extend([
+        RoundedCornerShader::uniforms()
+            .into_iter()
+            .chain(Self::conversion_names())
+            .collect()
+    }
+
+    /// What [`Self::uniform_values`] sets, for every program built by
+    /// [`converting`].
+    pub(crate) fn conversion_names() -> [UniformName<'static>; 9] {
+        [
             UniformName::new("tf_kind", UniformType::_1i),
             UniformName::new("tf_param", UniformType::_1f),
             UniformName::new("luminance_scale", UniformType::_1f),
@@ -39,8 +52,7 @@ impl ColorConvertShader {
             UniformName::new("out_param", UniformType::_1f),
             UniformName::new("out_reference", UniformType::_1f),
             UniformName::new("out_headroom", UniformType::_1f),
-        ]);
-        uniforms
+        ]
     }
 
     pub fn init(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
@@ -65,7 +77,7 @@ impl ColorConvertShader {
             .map(|shader| shader.0.clone())
     }
 
-    /// The uniforms on top of [`RoundedCornerShader::uniform_values`].
+    /// The uniforms on top of those of the program conversion is fused into.
     pub fn uniform_values(
         transform: SurfaceTransform,
         output: &OutputEncoding,
