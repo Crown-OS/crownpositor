@@ -15,19 +15,21 @@ pub enum Driver {
 }
 
 impl Driver {
-    /// The side a drag on `edges` drives. A corner drives whichever side the
-    /// drag changed more, relative to the size it started from.
-    pub fn of(edges: ResizeEdge, from: Size<i32, Logical>, to: Size<i32, Logical>) -> Self {
+    /// The side a drag on `edges` to `requested` drives. A corner drives the
+    /// side that is longer than `ratio` allows for the other one, so the
+    /// window covers the pointer. The choice comes from `requested` alone:
+    /// the same pointer position always gives the same size.
+    pub fn of(edges: ResizeEdge, ratio: AspectRatio, requested: Size<i32, Logical>) -> Self {
         match edges {
             ResizeEdge::Left | ResizeEdge::Right => Self::Width,
             ResizeEdge::Top | ResizeEdge::Bottom => Self::Height,
             _ => {
-                let change =
-                    |from: i32, to: i32| f64::from((to - from).abs()) / f64::from(from.max(1));
-                if change(from.h, to.h) > change(from.w, to.w) {
-                    Self::Height
-                } else {
+                let width_in_height_units = i64::from(requested.w) * i64::from(ratio.height.get());
+                let height_in_width_units = i64::from(requested.h) * i64::from(ratio.width.get());
+                if width_in_height_units >= height_in_width_units {
                     Self::Width
+                } else {
+                    Self::Height
                 }
             }
         }
@@ -85,20 +87,40 @@ mod tests {
     }
 
     #[test]
-    fn a_corner_follows_the_side_that_moved_more() {
-        let from = size(450, 800);
+    fn a_corner_follows_the_side_that_is_long_for_the_ratio() {
         assert_eq!(
-            Driver::of(ResizeEdge::BottomRight, from, size(500, 1200)),
+            Driver::of(ResizeEdge::BottomRight, portrait(), size(500, 1200)),
             Driver::Height
         );
         assert_eq!(
-            Driver::of(ResizeEdge::TopLeft, from, size(900, 820)),
+            Driver::of(ResizeEdge::TopLeft, portrait(), size(900, 820)),
             Driver::Width
         );
         assert_eq!(
-            Driver::of(ResizeEdge::Top, from, size(900, 820)),
+            Driver::of(ResizeEdge::Top, portrait(), size(900, 820)),
             Driver::Height
         );
+    }
+
+    #[test]
+    fn a_corner_keeps_a_size_that_covers_the_request() {
+        for requested in [
+            size(600, 1000),
+            size(500, 1200),
+            size(900, 820),
+            size(450, 800),
+        ] {
+            let driver = Driver::of(ResizeEdge::BottomRight, portrait(), requested);
+            let kept = follow(portrait(), requested, driver);
+            assert!(
+                kept.w >= requested.w && kept.h >= requested.h,
+                "{requested:?} kept as {kept:?}"
+            );
+            assert!(
+                kept.w == requested.w || kept.h == requested.h,
+                "{requested:?} kept as {kept:?}"
+            );
+        }
     }
 
     #[test]

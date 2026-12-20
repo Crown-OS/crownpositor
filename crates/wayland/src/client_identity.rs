@@ -4,22 +4,27 @@
 //! cannot ask it anything, so the answer has to be on the client's data by
 //! then.
 
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use protocols::crownos_android_shell::AndroidPeer;
 use smithay::reexports::wayland_server::Client;
 
-use crate::client::ClientState;
+use crate::{client::ClientState, development_override::development_path, same_file::is_same_file};
 
-/// What the kernel appends to `/proc/<pid>/exe` once the file is replaced, as
-/// a package upgrade does under a running program.
-const REPLACED_SUFFIX: &str = " (deleted)";
 /// The sandbox engine Waydroid's security context is created with.
 const WAYDROID_SANDBOX_ENGINE: &str = "id.waydro.waydroid";
 
-/// The CrownOS programs the compositor treats differently, known by the file
-/// name of their executable, so a development build anywhere on disk counts
-/// too.
+static DEVELOPMENT_ANDROID_DAEMON: LazyLock<Option<PathBuf>> =
+    LazyLock::new(|| development_path(KnownExecutable::AndroidDaemon.development_variable()));
+static DEVELOPMENT_NOTIFICATIONS: LazyLock<Option<PathBuf>> =
+    LazyLock::new(|| development_path(KnownExecutable::Notifications.development_variable()));
+
+/// The CrownOS programs the compositor treats differently. Each one is
+/// known by the device and inode of its installed executable, or of the
+/// development build the compositor was started with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnownExecutable {
     /// `crown-androidd`, the Android runtime daemon.
@@ -31,33 +36,50 @@ pub enum KnownExecutable {
 impl KnownExecutable {
     const ALL: [Self; 2] = [Self::AndroidDaemon, Self::Notifications];
 
-    fn file_name(self) -> &'static str {
+    fn installed_path(self) -> &'static Path {
+        Path::new(match self {
+            Self::AndroidDaemon => "/usr/bin/crown-androidd",
+            Self::Notifications => "/usr/bin/crownotify",
+        })
+    }
+
+    /// The variable of the compositor's environment that names a
+    /// development build of the program, for nested tests.
+    fn development_variable(self) -> &'static str {
         match self {
-            Self::AndroidDaemon => "crown-androidd",
-            Self::Notifications => "crownotify",
+            Self::AndroidDaemon => "CROWN_ANDROID_DAEMON",
+            Self::Notifications => "CROWN_NOTIFICATIONS",
         }
     }
 
-    /// The program at `executable`, as `/proc/<pid>/exe` names it.
-    pub fn of_path(executable: &Path) -> Option<Self> {
-        let name = executable.file_name()?.to_str()?;
-        let name = name.strip_suffix(REPLACED_SUFFIX).unwrap_or(name);
-        Self::ALL
-            .into_iter()
-            .find(|known| known.file_name() == name)
+    fn development_path(self) -> Option<&'static Path> {
+        match self {
+            Self::AndroidDaemon => DEVELOPMENT_ANDROID_DAEMON.as_deref(),
+            Self::Notifications => DEVELOPMENT_NOTIFICATIONS.as_deref(),
+        }
+    }
+
+    /// The program at `executable`, the verified executable of a process
+    /// that connected. A copy of a program elsewhere is not the program.
+    pub fn of_executable(executable: &Path) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| {
+            [Some(known.installed_path()), known.development_path()]
+                .into_iter()
+                .flatten()
+                .any(|path| is_same_file(executable, path))
+        })
     }
 }
 
-/// An unsandboxed client is the Android daemon when its verified executable
-/// is the daemon.
-pub fn unsandboxed_android_peer(executable: Option<&Path>) -> Option<AndroidPeer> {
-    (executable.and_then(KnownExecutable::of_path) == Some(KnownExecutable::AndroidDaemon))
-        .then_some(AndroidPeer::Daemon)
+/// An unsandboxed client is the Android daemon when its executable is the
+/// daemon.
+pub fn unsandboxed_android_peer(executable: Option<KnownExecutable>) -> Option<AndroidPeer> {
+    (executable == Some(KnownExecutable::AndroidDaemon)).then_some(AndroidPeer::Daemon)
 }
 
 /// A client from a security context is the hwcomposer when the context is
-/// Waydroid's and `creator` — the live, unsandboxed client that created it —
-/// is the daemon.
+/// Waydroid's and `creator` — the unsandboxed client that created it, as it
+/// was when it created it — is the daemon.
 pub fn sandboxed_android_peer(
     sandbox_engine: Option<&str>,
     creator: Option<AndroidPeer>,
@@ -78,55 +100,40 @@ pub fn android_peer(client: &Client) -> Option<AndroidPeer> {
 pub fn executable(client: &Client) -> Option<KnownExecutable> {
     client
         .get_data::<ClientState>()
-        .and_then(ClientState::verified_executable)
-        .and_then(KnownExecutable::of_path)
+        .and_then(|state| state.known_executable)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn known(path: &str) -> Option<KnownExecutable> {
-        KnownExecutable::of_path(Path::new(path))
-    }
-
     #[test]
-    fn programs_are_known_by_their_file_name() {
+    fn other_executables_are_unknown() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let same_name = directory.path().join("crown-androidd");
+        std::fs::write(&same_name, b"not the daemon")?;
         for path in [
-            "/usr/bin/crown-androidd",
-            "/home/dev/crownos-android/target/debug/crown-androidd",
-            "/usr/bin/crown-androidd (deleted)",
+            same_name.as_path(),
+            Path::new("/usr/bin/waydroid"),
+            Path::new("/"),
         ] {
-            assert_eq!(known(path), Some(KnownExecutable::AndroidDaemon), "{path}");
+            assert_eq!(KnownExecutable::of_executable(path), None, "{path:?}");
         }
         assert_eq!(
-            known("/usr/bin/crownotify"),
-            Some(KnownExecutable::Notifications)
+            KnownExecutable::of_executable(&std::env::current_exe()?),
+            None
         );
-    }
-
-    #[test]
-    fn other_executables_are_unknown() {
-        for path in [
-            "/usr/bin/crown-android",
-            "/usr/bin/crown-androidd-helper",
-            "/usr/bin/crownotify-send",
-            "/usr/bin/waydroid",
-            "/usr/lib/crown-androidd/helper",
-            "/",
-        ] {
-            assert_eq!(known(path), None, "{path}");
-        }
+        Ok(())
     }
 
     #[test]
     fn only_the_daemon_is_an_unsandboxed_android_peer() {
         assert_eq!(
-            unsandboxed_android_peer(Some(Path::new("/usr/bin/crown-androidd"))),
+            unsandboxed_android_peer(Some(KnownExecutable::AndroidDaemon)),
             Some(AndroidPeer::Daemon)
         );
         assert_eq!(
-            unsandboxed_android_peer(Some(Path::new("/usr/bin/crownotify"))),
+            unsandboxed_android_peer(Some(KnownExecutable::Notifications)),
             None
         );
         assert_eq!(unsandboxed_android_peer(None), None);

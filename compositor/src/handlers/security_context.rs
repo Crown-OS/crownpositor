@@ -13,18 +13,18 @@ use crate::{
 
 /// Every client accepted on a sandbox engine's listener is tagged with the
 /// context it came through, which is what `utils::privilege` checks, and with
-/// the part of the Android runtime it is, if the context is Waydroid's.
+/// the part of the Android runtime it is, if the context is Waydroid's. The
+/// creator is identified once, as it creates the context, so a client that
+/// connects after the creator disconnected gets the same answer.
 impl SecurityContextHandler for State {
     fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
+        let creator = creator_peer(&self.common.display_handle, &context);
+        let peer =
+            client_identity::sandboxed_android_peer(context.sandbox_engine.as_deref(), creator);
         let inserted =
             self.common
                 .event_loop_handle
                 .insert_source(source, move |stream, _, state| {
-                    let creator = creator_peer(&state.common.display_handle, &context);
-                    let peer = client_identity::sandboxed_android_peer(
-                        context.sandbox_engine.as_deref(),
-                        creator,
-                    );
                     ClientState::sandboxed(context.clone(), peer)
                         .insert(&mut state.common.display_handle, stream);
                 });
@@ -34,8 +34,8 @@ impl SecurityContextHandler for State {
     }
 }
 
-/// What the client that created `context` is, while it is still connected
-/// and unsandboxed.
+/// What the client that created `context` is, if it is unsandboxed. Called
+/// while the creator's request is handled, so the creator is connected.
 fn creator_peer(display: &DisplayHandle, context: &SecurityContext) -> Option<AndroidPeer> {
     let data = display
         .backend_handle()

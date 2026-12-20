@@ -789,6 +789,7 @@ dependencies = [
  "crownos-ipc",
  "protocols",
  "smithay",
+ "tempfile",
  "tracing",
 ]
 

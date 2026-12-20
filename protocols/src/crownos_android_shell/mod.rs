@@ -120,10 +120,19 @@ impl AndroidShellState {
     }
 
     /// The live placeholder waiting for `app_id`, if one was marked in the
-    /// last [`PLACEHOLDER_LIFETIME`]. Consumes the mark.
-    pub fn take_placeholder(&mut self, app_id: &str, now: Instant) -> Option<XdgToplevel> {
+    /// last [`PLACEHOLDER_LIFETIME`] and `is_mapped` accepts it. Consumes
+    /// the mark. A live placeholder that has not mapped yet keeps its mark;
+    /// a dead one loses it.
+    pub fn take_placeholder(
+        &mut self,
+        app_id: &str,
+        now: Instant,
+        is_mapped: impl FnOnce(&XdgToplevel) -> bool,
+    ) -> Option<XdgToplevel> {
         self.placeholders
-            .take(app_id, now)
+            .take_if(app_id, now, |toplevel| {
+                !toplevel.is_alive() || is_mapped(toplevel)
+            })
             .filter(Resource::is_alive)
     }
 
