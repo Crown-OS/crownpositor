@@ -37,9 +37,7 @@ const EPSILON: f64 = 1e-3;
 /// takes that away.
 const MAX_DIM: f32 = 0.4;
 
-/// How far the wallpaper zooms in behind the overview. Enough to be seen as
-/// motion: the zoom is what says the windows are lifting away from a surface
-/// that is itself moving, and a zoom nobody notices says nothing.
+/// Wallpaper scale on the desktop with SpaceControl closed.
 const BACKGROUND_ZOOM: f64 = 1.15;
 
 /// Progress before the workspace bar starts climbing into place, so the
@@ -234,10 +232,9 @@ impl Overview {
         self.eased() as f32
     }
 
-    /// What to scale the wallpaper by. It creeps towards the viewer as the
-    /// windows lift away from it.
+    /// Zoom out to show the full wallpaper as the overview opens.
     pub fn background_scale(&self) -> f64 {
-        1.0 + (BACKGROUND_ZOOM - 1.0) * self.eased()
+        1.0 + (BACKGROUND_ZOOM - 1.0) * (1.0 - self.eased())
     }
 
     /// How far the workspace bar has arrived, 0 to 1 — used for both its climb
@@ -499,11 +496,29 @@ mod tests {
     }
 
     #[test]
-    fn the_background_zooms_in_as_it_opens() {
+    fn the_background_zooms_out_on_open_and_back_in_on_close() {
         let mut overview = Overview::new();
-        assert_eq!(overview.background_scale(), 1.0);
+        assert_eq!(overview.background_scale(), BACKGROUND_ZOOM);
+
+        overview.begin_gesture();
+        overview.update_gesture(0.25);
+        follow(&mut overview, 60);
+        let partial = overview.background_scale();
+        assert!(partial < BACKGROUND_ZOOM);
+
+        overview.update_gesture(0.75);
+        follow(&mut overview, 60);
+        assert!(overview.background_scale() < partial);
 
         overview.snap_to(true);
+        assert_eq!(overview.background_scale(), 1.0);
+
+        overview.begin_gesture();
+        overview.update_gesture(-0.75);
+        follow(&mut overview, 60);
+        assert!((overview.background_scale() - partial).abs() < 1e-6);
+
+        overview.snap_to(false);
         assert_eq!(overview.background_scale(), BACKGROUND_ZOOM);
     }
 

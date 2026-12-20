@@ -47,8 +47,10 @@ use smithay::{
     backend::renderer::{
         ImportAll, ImportMem, Renderer,
         element::{
-            Element, Id, Kind, Wrap, memory::MemoryRenderBufferRenderElement,
-            utils::CropRenderElement,
+            AsRenderElements, Element, Id, Kind, Wrap,
+            memory::MemoryRenderBufferRenderElement,
+            surface::WaylandSurfaceRenderElement,
+            utils::{CropRenderElement, RescaleRenderElement},
         },
         utils::CommitCounter,
     },
@@ -1405,6 +1407,20 @@ pub(crate) fn revealed_layer_elements<R, D>(
                 continue;
             }
             let location: Point<i32, Physical> = geometry.loc.to_physical_precise_round(scale);
+            if *layer == Layer::Background {
+                let output = agent_view::output_area(monitor, scale);
+                let centre = output.loc + Point::from((output.size.w / 2, output.size.h / 2));
+                let zoom = monitor.spacecontrol().overview().background_scale();
+                let surfaces: Vec<WaylandSurfaceRenderElement<R>> =
+                    surface.render_elements(renderer, location, scale, alpha);
+                for element in surfaces {
+                    let scaled = RescaleRenderElement::from_element(element.into(), centre, zoom);
+                    if let Some(cropped) = CropRenderElement::from_element(scaled, scale, output) {
+                        elements.push(CrownElement::Scaled(cropped));
+                    }
+                }
+                continue;
+            }
             let clip = Rectangle::new(location, geometry.size.to_physical_precise_round(scale));
             let radius = blur::surface_corner_radius(surface.wl_surface(), scale.x);
             let popups = popup::layer_popup_elements(renderer, surface, location, scale);
