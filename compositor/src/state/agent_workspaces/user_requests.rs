@@ -132,8 +132,20 @@ impl State {
             return;
         };
 
-        let Some(workspace_index) = self.shell.create_workspace(viewer) else {
-            return;
+        let created = self.shell.create_workspace(viewer);
+        let workspace_index = if let Some(index) = created {
+            index
+        } else {
+            let Some(monitor) = self.shell.monitor_by_id(viewer) else {
+                return;
+            };
+            let index = monitor
+                .workspaces()
+                .iter()
+                .position(Workspace::is_empty)
+                .unwrap_or_else(|| monitor.active_index());
+            tracing::warn!(target: AUDIT, workspace = number, index, "workspace limit reached, taking over on an existing workspace");
+            index
         };
         let Some(workspace) = self
             .shell
@@ -171,14 +183,17 @@ impl State {
         // Each agent hears that nobody watches it any more before this one hears it is paused.
         self.sync_agent_watch();
 
-        self.pause_with_windows(index, workspace, windows);
+        self.pause_with_windows(index, workspace, created.is_some(), windows);
         let entry = &self.agent_workspaces.entries[index];
         if let Some(owner) = &entry.owner {
             owner.paused();
+            self.wayland
+                .agent_workspace_state
+                .announce(&entry.summary());
+        } else {
+            self.forget_agent_workspace(index);
         }
         tracing::info!(target: AUDIT, workspace = number, "the user took over an agent workspace");
-        let summary = entry.summary();
-        self.wayland.agent_workspace_state.announce(&summary);
         self.remove_compositor_output(&output);
         self.agent_workspaces_changed();
         if let Some(window) = self.shell.monitor_by_id(viewer).and_then(|monitor| {
@@ -201,7 +216,11 @@ impl State {
             return;
         };
         let entry = &self.agent_workspaces.entries[index];
-        let Place::Paused { workspace } = entry.place else {
+        let Place::Paused {
+            workspace,
+            temporary,
+        } = entry.place
+        else {
             return;
         };
         if entry.owner.is_none() {
@@ -247,7 +266,8 @@ impl State {
                 tracing::warn!(target: AUDIT, workspace = number, %window, "a window of the agent stays with the user");
             }
         }
-        if let Some(at) = paused_at
+        if temporary
+            && let Some(at) = paused_at
             && self.workspace_slot_is_empty(at)
         {
             self.shell.remove_workspace(at.output, at.workspace);

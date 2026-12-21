@@ -42,7 +42,10 @@ pub enum Place {
     Agent(Output),
     /// The user took over: on one of the user's workspaces. The workspace can move to another
     /// monitor or go away, so where it is now is looked up, not stored.
-    Paused { workspace: WorkspaceId },
+    Paused {
+        workspace: WorkspaceId,
+        temporary: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -353,7 +356,7 @@ impl State {
     /// on.
     fn paused_location(&self, index: usize) -> Option<Location> {
         let entry = self.agent_workspaces.entries.get(index)?;
-        let Place::Paused { workspace } = entry.place else {
+        let Place::Paused { workspace, .. } = entry.place else {
             return None;
         };
         self.user_workspace_location(workspace).or_else(|| {
@@ -393,14 +396,23 @@ impl State {
 
     /// Records the windows a pause gives the user as the agent's own, and as no other
     /// agent's.
-    fn pause_with_windows(&mut self, index: usize, workspace: WorkspaceId, windows: Vec<WindowId>) {
+    fn pause_with_windows(
+        &mut self,
+        index: usize,
+        workspace: WorkspaceId,
+        temporary: bool,
+        windows: Vec<WindowId>,
+    ) {
         for (other, entry) in self.agent_workspaces.entries.iter_mut().enumerate() {
             if other != index {
                 entry.windows.retain(|id| !windows.contains(id));
             }
         }
         let entry = &mut self.agent_workspaces.entries[index];
-        entry.place = Place::Paused { workspace };
+        entry.place = Place::Paused {
+            workspace,
+            temporary,
+        };
         entry.windows = windows;
     }
 
@@ -435,7 +447,7 @@ impl State {
             return;
         }
         let windows = self.agent_output_windows(agent);
-        self.pause_with_windows(index, workspace, windows);
+        self.pause_with_windows(index, workspace, true, windows);
         let entry = &self.agent_workspaces.entries[index];
         if let Some(owner) = &entry.owner {
             owner.paused();
@@ -654,6 +666,7 @@ mod tests {
             owner: None,
             place: Place::Paused {
                 workspace: WorkspaceId::from_raw(1),
+                temporary: true,
             },
             finished: false,
             empty_since: None,
