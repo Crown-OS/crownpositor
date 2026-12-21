@@ -53,7 +53,7 @@ impl Shell {
         };
         for follower in self.followers_of(focused) {
             if let Some(monitor) = self.monitor_by_id_mut(follower) {
-                monitor.activate(landed);
+                monitor.follow_switch_release(landed, velocity);
             }
         }
         moved

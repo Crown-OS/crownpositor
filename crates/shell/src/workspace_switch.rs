@@ -1,12 +1,8 @@
 //! Where the viewport sits between workspaces, as a fractional index.
 //!
-//! One spring owns the value, and it never stops running. While the fingers
-//! are down they drive the spring's *target* through the stiff
-//! [`SpringProfile::TRACK`], so the viewport is a lightly smoothed copy of the
-//! hand rather than a raw one. Letting go is only a retarget onto a whole
-//! page: the spring keeps whatever velocity was on screen, so there is no seam
-//! between following the fingers and settling. The fingers' own release speed
-//! is used once — projected forward to decide *which* page to settle on.
+//! During a swipe the viewport follows the fingers directly. A spring
+//! animates the change in resistance when a new page appears at an edge
+//! and settles the viewport on release.
 //!
 //! Nothing here knows about outputs, tiles or pixels: the caller converts its
 //! own geometry to *pages* and back. That is what makes the same object usable
@@ -143,8 +139,6 @@ impl WorkspaceSwitch {
     /// Points the viewport at the fingers. `travelled` is cumulative, in pages,
     /// positive when the fingers moved right — which pulls the *previous*
     /// workspace in, so the content follows the hand instead of opposing it.
-    /// The spring does the following, so the motion on screen is a smoothed
-    /// copy of the hand.
     ///
     /// Pulled hard enough past either end, the band tears: the viewport is
     /// already aimed at a workspace one beyond that end, and the returned edge
@@ -181,30 +175,26 @@ impl WorkspaceSwitch {
         }
 
         let pinned = BAND.clamp(wanted, 0.0, last) as f32;
-        match self.profile {
-            Some(_) => self.position.set_target(pinned),
-            None => self.position.hold(pinned),
+        if drag.torn && self.profile.is_some() {
+            // Creating a page removes the edge resistance in a single update.
+            self.position.set_target(pinned);
+        } else {
+            self.position.hold(pinned);
         }
     }
 
     /// Lets go. `velocity` is the fingers' speed in pages per second, positive
     /// rightward; the returned index is the workspace the spring is now headed
     /// for, which the caller should make active immediately.
-    ///
-    /// The velocity only picks the page. The spring is retargeted, not
-    /// restarted, so it carries the speed it already had on screen — which is
-    /// what makes the release seamless.
     pub fn release(&mut self, velocity: f64, last: usize) -> usize {
-        // The viewport moves against the fingers.
-        let velocity = -velocity;
-        let Some(drag) = self.drag.take() else {
+        let Some(drag) = self.drag else {
             return self.nearest(last);
         };
 
         // Project from where the fingers pinned the viewport, not from the
         // smoothed position still catching up to it.
         let pinned = self.position.target as f64;
-        let projected = pinned + velocity * PROJECTION;
+        let projected = pinned - velocity * PROJECTION;
         let page = drag.origin.round();
         // One workspace per swipe: a hard flick turns a page, it does not scrub
         // through the whole list.
@@ -213,8 +203,18 @@ impl WorkspaceSwitch {
             .clamp(page - 1.0, page + 1.0)
             .clamp(0.0, last as f64) as usize;
 
-        self.animate_to(target);
+        self.release_to(target, velocity);
         target
+    }
+
+    /// Linked displays use the same destination and finger speed. A new
+    /// page at an edge already has its own spring velocity.
+    pub fn release_to(&mut self, target: usize, velocity: f64) {
+        let direct = self.drag.is_some_and(|drag| !drag.torn);
+        self.animate_to(target);
+        if direct {
+            self.position.carry_velocity(-velocity);
+        }
     }
 
     /// Abandons a swipe, returning the viewport to `index` under spring alone.
@@ -313,16 +313,25 @@ mod tests {
     }
 
     #[test]
-    fn the_viewport_smooths_the_fingers_rather_than_copying_them() {
+    fn the_viewport_tracks_small_updates_before_the_next_frame() {
         let mut switch = WorkspaceSwitch::new(1);
         switch.begin();
-        switch.drag_to(-0.4, 3, true);
+        switch.drag_to(-0.01, 3, true);
+        assert!((switch.position() - 1.01).abs() < 1e-6);
+        switch.drag_to(0.0, 3, true);
+        assert_eq!(switch.position(), 1.0);
+    }
 
-        // The pin moved a full 0.4 pages; the viewport eases after it instead
-        // of teleporting.
-        switch.step(1.0 / 60.0);
-        let position = switch.position();
-        assert!(position > 1.0 && position < 1.4, "{position}");
+    #[test]
+    fn a_fast_flick_stays_within_the_selected_page() {
+        let mut switch = WorkspaceSwitch::new(0);
+        switch.begin();
+        switch.drag_to(-0.95, 3, true);
+        assert_eq!(switch.release(-100.0, 3), 1);
+        for _ in 0..120 {
+            switch.step(1.0 / 144.0);
+            assert!(switch.position() <= 1.0);
+        }
     }
 
     #[test]
@@ -394,15 +403,13 @@ mod tests {
         let mut switch = WorkspaceSwitch::new(0);
         switch.begin();
 
-        // Fingers sweep left at a steady 1.8 pages a second; the tracking
-        // spring settles onto that speed.
         let dt = 1.0 / 60.0;
         let mut travelled = 0.0;
         let mut during = 0.0;
         for _ in 0..30 {
             travelled -= 1.8 * dt as f64;
-            switch.drag_to(travelled, 3, true);
             let before = switch.position();
+            switch.drag_to(travelled, 3, true);
             switch.step(dt);
             during = (switch.position() - before) / dt as f64;
         }
