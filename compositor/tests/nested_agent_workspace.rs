@@ -361,3 +361,48 @@ fn watch_resume_and_stop_touch_only_the_agents_own() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a host Wayland display and the agent_workspace_probe example"]
+fn takeover_at_capacity_and_revocation_without_a_cursor() -> anyhow::Result<()> {
+    let nested = start_nested("revoke")?;
+    let (path, runtime, socket) = (&nested.probe, &nested.runtime, &nested.socket);
+    let mut agent = probe(path, "agent", runtime, socket, None)?;
+    let mut commands = agent.stdin.take().context("no agent stdin")?;
+    let mut said = Lines::of(&mut agent)?;
+    let _agent = KilledOnDrop(agent);
+
+    send(&mut commands, "create First")?;
+    said.wait_longer_for("ready agent-1", STARTUP)?;
+    send(&mut commands, "cursor agent-1")?;
+    said.wait_for("created agent-")?;
+    send(&mut commands, "create No cursor")?;
+    said.wait_for("ready agent-2")?;
+
+    let mut window = probe(path, "window", runtime, socket, Some("agent-2"))?;
+    let mut shown = Lines::of(&mut window)?;
+    let _window = KilledOnDrop(window);
+    shown.wait_longer_for("enter AGENT-2", STARTUP)?;
+    send(&mut commands, "fill-workspaces")?;
+    said.wait_for("filled")?;
+    send(&mut commands, "takeover agent-2")?;
+    said.wait_for("paused")?;
+    said.wait_for("control agent-2 paused")?;
+    let user_output = shown.wait_for("enter ")?;
+    if user_output.ends_with("AGENT-2") || user_output.trim() == "enter" {
+        bail!("takeover at capacity did not reach a named user output");
+    }
+    send(&mut commands, "resume agent-2")?;
+    said.wait_for("resumed")?;
+    shown.wait_for("enter AGENT-2")?;
+    send(&mut commands, "revoke-agents")?;
+    said.wait_for("revoked allagents")?;
+    said.wait_for("stopped")?;
+    said.wait_for("stopped")?;
+    said.wait_for("control agent-2 finished")?;
+    shown.never_hears(&user_output, Duration::from_millis(300))?;
+    send(&mut commands, "takeover agent-2")?;
+    said.wait_for_without("removed agent-2", "control agent-2 paused")?;
+    shown.wait_for(&user_output)?;
+    Ok(())
+}

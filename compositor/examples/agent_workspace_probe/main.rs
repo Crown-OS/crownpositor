@@ -6,6 +6,8 @@
 //! ```text
 //! create <task>            ->  ready <identifier> <colour> | closed
 //! cursor <identifier>      ->  created <seat> | revoked <reason>
+//! fill-workspaces          ->  filled
+//! revoke-agents            ->  revoke requested
 //! click                    ->  (the cursor clicks the middle of its workspace)
 //! watch|takeover|resume|stop <identifier>
 //!                          ->  watched <identifier> <0|1>, paused, resumed, stopped,
@@ -442,6 +444,19 @@ fn agent() -> anyhow::Result<()> {
                     cursor.button(BUTTON_LEFT, cursor::ButtonState::Released);
                     cursor.frame(0);
                 }
+            }
+            "fill-workspaces" | "revoke-agents" => {
+                let mut client = crownpositor_control::crownpositor::Client::connect()?;
+                let (action, count, answer) = if command == "fill-workspaces" {
+                    ("create-workspace", 16, "filled")
+                } else {
+                    ("revoke-agents", 1, "revoke requested")
+                };
+                for _ in 0..count {
+                    let pending = client.action(action.to_owned())?;
+                    client.wait(pending, Some(Duration::from_secs(5)))?;
+                }
+                print_line(answer);
             }
             "watch" => control.watch(argument),
             "takeover" => control.take_over(argument),
