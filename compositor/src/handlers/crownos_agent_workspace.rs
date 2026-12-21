@@ -38,6 +38,10 @@ impl AgentWorkspaceHandler for State {
         self.agent_acting_on(workspace, window);
     }
 
+    fn highlight_control(&mut self, workspace: &AgentWorkspace, window: &str, bounds: [i32; 4]) {
+        self.highlight_agent_control(workspace, window, bounds);
+    }
+
     fn agent_workspace_finished(&mut self, workspace: &AgentWorkspace) {
         self.finish_agent_workspace(workspace);
     }

@@ -181,6 +181,7 @@ pub struct Monitor {
     suja: Option<(SurfaceId, f32)>,
     /// The glow while an agent acts on a window on this monitor.
     control_glow: Option<ControlGlow>,
+    control_mark: Option<(crate::utils::id::WindowId, [i32; 4])>,
     /// How many agent workspace tiles Space Control shows after the previews.
     agent_tile_count: usize,
     /// The presentation times this monitor's springs stepped to.
@@ -220,6 +221,7 @@ impl Monitor {
             agent_view: None,
             suja: None,
             control_glow: None,
+            control_mark: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
         };
@@ -522,7 +524,20 @@ impl Monitor {
         self.control_glow.as_ref()
     }
 
+    pub fn mark_control(&mut self, id: crate::utils::id::WindowId, bounds: [i32; 4]) {
+        let [x, y, w, h] = bounds;
+        self.control_mark =
+            (w > 0 && h > 0 && [x, y, w, h].iter().all(|v| v.unsigned_abs() <= 65536))
+                .then_some((id, bounds));
+    }
+
+    pub fn control_mark(&self) -> Option<(crate::utils::id::WindowId, [i32; 4])> {
+        self.control_mark
+            .filter(|(id, _)| self.active().focus() == Some(*id))
+    }
+
     pub fn agent_acted(&mut self, color: u32) {
+        self.control_mark = None;
         match &mut self.control_glow {
             Some(glow) => glow.acted(color),
             None => self.control_glow = Some(ControlGlow::new(color)),
@@ -543,6 +558,7 @@ impl Monitor {
             glow.step(dt);
             if glow.is_done() {
                 self.control_glow = None;
+                self.control_mark = None;
             }
         }
     }
@@ -1046,6 +1062,7 @@ mod tests {
             agent_view: None,
             suja: None,
             control_glow: None,
+            control_mark: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
         };

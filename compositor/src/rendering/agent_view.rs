@@ -108,6 +108,43 @@ pub(super) fn control_glow_elements<R, D>(
     R::TextureId: Send + Clone + 'static,
     D: TileDecorator<R>,
 {
+    if let Some((id, [x, y, width, height])) = monitor.control_mark()
+        && let Some(tile) = monitor.active().tile(id).filter(|t| !t.is_minimized())
+    {
+        let clip = super::Placed::new(tile, Point::default(), scale).clip;
+        let mark = Rectangle::new(
+            clip.loc
+                + Point::from((
+                    (x as f64 * scale.x).round() as i32,
+                    (y as f64 * scale.y).round() as i32,
+                )),
+            (
+                (width as f64 * scale.x).round() as i32,
+                (height as f64 * scale.y).round() as i32,
+            )
+                .into(),
+        );
+        if let Some(area) = clip.intersection(mark) {
+            let alpha = glow.alpha();
+            let color = [0.14 * alpha, 0.73 * alpha, alpha, alpha];
+            let (x, y, w, h) = (area.loc.x, area.loc.y, area.size.w, area.size.h);
+            let t = ((3.0 * scale.x).round() as i32).max(1).min(w).min(h);
+            for (left, top, width, height) in [
+                (x, y, w, t),
+                (x, y + h - t, w, t),
+                (x, y, t, h),
+                (x + w - t, y, t, h),
+            ] {
+                elements.push(CrownElement::Solid(SolidColorRenderElement::new(
+                    Id::new(),
+                    Rectangle::new((left, top).into(), (width, height).into()),
+                    CommitCounter::default(),
+                    color,
+                    Kind::Unspecified,
+                )));
+            }
+        }
+    }
     glow_element(
         elements,
         renderer,

@@ -131,6 +131,13 @@ impl<D: AgentWorkspaceDispatch> Dispatch<CrownosAgentWorkspaceV1, (), D> for Age
                 state.agent_workspace_task(&workspace, &task);
             }
             Request::ActingOn { window } => state.agent_workspace_acting_on(&workspace, &window),
+            Request::Highlight {
+                window,
+                x,
+                y,
+                width,
+                height,
+            } => state.highlight_control(&workspace, &window, [x, y, width, height]),
             Request::Finish => state.agent_workspace_finished(&workspace),
             _ => {}
         }

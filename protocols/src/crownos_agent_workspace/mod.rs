@@ -71,6 +71,7 @@ pub trait AgentWorkspaceHandler {
     );
     fn agent_workspace_task(&mut self, workspace: &AgentWorkspace, task: &str);
     fn agent_workspace_acting_on(&mut self, workspace: &AgentWorkspace, window: &str);
+    fn highlight_control(&mut self, workspace: &AgentWorkspace, window: &str, bounds: [i32; 4]);
     fn agent_workspace_finished(&mut self, workspace: &AgentWorkspace);
     /// The agent destroyed the object or went away.
     fn agent_workspace_left(&mut self, workspace: &AgentWorkspace);
@@ -137,7 +138,7 @@ impl AgentWorkspaceState {
         S: Fn(&Client) -> bool + Send + Sync + 'static,
     {
         let manager = display.create_global::<D, CrownosAgentWorkspaceManagerV1, _>(
-            VERSION,
+            2,
             AgentWorkspaceGlobalData {
                 filter: Box::new(agent_filter),
             },

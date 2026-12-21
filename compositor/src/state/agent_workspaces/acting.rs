@@ -37,4 +37,28 @@ impl State {
         monitor.agent_acted(color);
         self.queue_redraw();
     }
+    pub fn highlight_agent_control(
+        &mut self,
+        workspace: &AgentWorkspace,
+        window: &str,
+        bounds: [i32; 4],
+    ) {
+        let Some(id) = self.wayland.foreign_toplevels.window(window) else {
+            return;
+        };
+        let Some(location) = self.shell.location(id) else {
+            return;
+        };
+        if self.is_agent_output(location.output) || self.granted_position(workspace).is_none() {
+            return;
+        }
+        self.agent_acting_on(workspace, window);
+        if let Some(monitor) = self.shell.monitor_by_id_mut(location.output)
+            && monitor.active().focus() == Some(id)
+            && monitor.watched_agent_output().is_none()
+        {
+            monitor.mark_control(id, bounds);
+            self.queue_redraw();
+        }
+    }
 }
