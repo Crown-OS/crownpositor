@@ -10,7 +10,6 @@ use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SER
 use config::{Config, PointerSetting, Update, repeat_info};
 use protocols::{
     background_effect::Capability as BackgroundEffectCapability,
-    crownos_agent_cursor::RevokeReason as AgentRevokeReason,
     crownos_background_effects::Capability as CrownosEffectCapability,
     crownos_context::{InteractionKind, RevokeReason},
 };
@@ -234,9 +233,7 @@ impl State {
                     self.leave_agent_view(viewer);
                 }
             }
-            Action::RevokeAgents => {
-                self.revoke_agents(AgentRevokeReason::User);
-            }
+            Action::RevokeAgents => self.stop_all_agent_tasks(),
             Action::CloseWorkspaceView => self.shell.close_overviews(),
             Action::ToggleWorkspaceView => self.shell.toggle_overview(),
 

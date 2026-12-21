@@ -140,8 +140,7 @@ pub enum Action {
     TakeOverAgentWorkspace,
     /// Takes the focused monitor back from the agent workspace it shows.
     LeaveAgentWorkspace,
-    /// Takes every agent's cursor and keyboard focus away: the user's panic
-    /// button when an agent should stop right now.
+    /// Stops every connected agent workspace and revokes all agent seats.
     RevokeAgents,
     /// One chord for both, the way a dedicated mission-control key behaves.
     ToggleWorkspaceView,

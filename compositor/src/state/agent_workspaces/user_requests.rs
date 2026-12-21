@@ -311,6 +311,22 @@ impl State {
         })
     }
 
+    /// Stop owners even if they never requested a cursor. Keep private windows off the user's screen.
+    pub fn stop_all_agent_tasks(&mut self) {
+        self.revoke_agents(RevokeReason::AllAgents);
+        let owners: Vec<_> = self
+            .agent_workspaces
+            .entries
+            .iter()
+            .filter_map(|entry| entry.owner.clone())
+            .collect();
+        tracing::info!(target: AUDIT, count = owners.len(), "the user stopped all agent tasks");
+        for owner in owners {
+            owner.stopped();
+            self.agent_workspace_left(&owner);
+        }
+    }
+
     /// Ends the agent's task. Its windows stay with the user.
     pub fn stop_agent_workspace(&mut self, number: u32) {
         if self
