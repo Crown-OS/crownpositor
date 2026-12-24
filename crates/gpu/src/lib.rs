@@ -1,6 +1,7 @@
 pub mod lifecycle;
 pub mod primary_gpu;
 pub mod registry;
+pub mod renderer;
 pub mod vulkan;
 use smithay::backend::{
     allocator::{

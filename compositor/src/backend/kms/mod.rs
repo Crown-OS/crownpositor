@@ -38,10 +38,10 @@ use std::{
 };
 
 use anyhow::Context as _;
+use crownpositor_gpu::renderer::unshared_renderer;
 use smithay::{
     backend::{
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType},
-        egl::context::ContextPriority,
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{ImportDma, multigpu::gbm::GbmGlesBackend},
@@ -175,12 +175,8 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
 
     let udev_backend = UdevBackend::new(&seat_name).map_err(KmsError::Udev)?;
 
-    // High-priority EGL contexts so a heavyweight client cannot starve the
-    // compositor's own GPU work — the difference between a stutter in a game
-    // and a stutter in the whole desktop.
-    let gpu_manager =
-        KmsGpuManager::new(GbmGlesBackend::with_context_priority(ContextPriority::High))
-            .map_err(|err| KmsError::GpuManager(err.to_string()))?;
+    let gpu_manager = KmsGpuManager::new(GbmGlesBackend::with_factory(unshared_renderer))
+        .map_err(|err| KmsError::GpuManager(err.to_string()))?;
 
     let api = GraphicsApi::detect();
     let vulkan = match api {
