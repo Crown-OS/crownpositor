@@ -87,7 +87,7 @@ tokio = { version = "1", default-features = false, features = [
 tracing = "0.1.44"
 tracing-journald = "0.3.2"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-wayland-server = "0.31.14"
+wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
 
 # Tracks smithay master for the selection fixes that postdate 0.7.0: the
 # ext-data-control `used_source` error, dropping devices of disconnected

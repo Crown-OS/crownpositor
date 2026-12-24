@@ -33,6 +33,7 @@ impl CommonState {
         let display =
             Display::<State>::new().with_context(|| "Failed to initialize wayland display")?;
         let display_handle = display.handle();
+        crownpositor_wayland::unread_events::raise_limit(&display_handle);
 
         let socket_name = Self::init_wayland_display(display, event_loop)?;
         let tasks = TaskSender::init(&event_loop.handle())?;
