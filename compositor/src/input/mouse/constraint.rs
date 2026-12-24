@@ -43,6 +43,11 @@ impl PointerLock {
         self.locked
     }
 
+    /// Whether the constraint in force is the one on `surface`.
+    pub fn holds(&self, surface: &WlSurface) -> bool {
+        self.active.as_ref() == Some(surface)
+    }
+
     fn activated(&mut self, surface: WlSurface, locked: bool) {
         self.active = Some(surface);
         self.locked = locked;

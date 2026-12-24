@@ -22,6 +22,11 @@ impl PointerConstraintsHandler for State {
         _pointer: &PointerHandle<Self>,
         removal: ConstraintRemove,
     ) {
+        // A client may destroy a constraint that was never activated while
+        // another surface holds the pointer.
+        if !self.input.pointer_lock.holds(surface) {
+            return;
+        }
         let hint = match removal {
             ConstraintRemove::Destroyed(PointerConstraint::Locked(locked)) => locked
                 .cursor_position_hint()

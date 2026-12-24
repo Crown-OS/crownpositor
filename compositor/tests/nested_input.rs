@@ -1,0 +1,192 @@
+//! Starts the compositor nested and checks what input its clients hear. The
+//! input comes from the injector of the probe.
+//!
+//! Needs a host Wayland display and the probe built first:
+//! `cargo build --example input_probe && cargo test --test nested_input -- --ignored`.
+
+use std::{
+    io::{BufRead as _, BufReader, Write as _},
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{Receiver, channel},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, bail, ensure};
+
+const STARTUP: Duration = Duration::from_secs(60);
+const ANSWER: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(200);
+/// No X11 bridge, so the nested session takes no X display.
+const NO_X11_BRIDGE: &str = "/nonexistent/xwayland-satellite";
+/// No session bus either, so the nested session never talks to the user's.
+const NO_SESSION_BUS: &str = "unix:path=/nonexistent/bus";
+
+struct KilledOnDrop(Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A nested compositor on a runtime directory of its own.
+struct Session {
+    _compositor: KilledOnDrop,
+    probe: PathBuf,
+    runtime: PathBuf,
+    socket: String,
+    _scratch: tempfile::TempDir,
+}
+
+impl Session {
+    fn start() -> anyhow::Result<Self> {
+        let compositor = PathBuf::from(env!("CARGO_BIN_EXE_compositor"));
+        let probe = compositor
+            .parent()
+            .context("the compositor binary has no directory")?
+            .join("examples/input_probe");
+        ensure!(
+            probe.exists(),
+            "build the probe first: cargo build --example input_probe"
+        );
+        let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
+        let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
+
+        let scratch = tempfile::tempdir()?;
+        let runtime = scratch.path().join("rt");
+        let config = scratch.path().join("config");
+        std::fs::create_dir_all(&runtime)?;
+        std::fs::create_dir_all(&config)?;
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))?;
+
+        let compositor = KilledOnDrop(
+            Command::new(&compositor)
+                .env("CROWN_BACKEND", "winit")
+                .env("CROWN_CONFIG_DIR", &config)
+                .env("XDG_RUNTIME_DIR", &runtime)
+                .env(
+                    "WAYLAND_DISPLAY",
+                    Path::new(&host_runtime).join(host_display),
+                )
+                .env("WORKSPACE", "headless")
+                .env("CROWN_XWAYLAND_SATELLITE", NO_X11_BRIDGE)
+                .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
+                .stdout(Stdio::null())
+                .stderr(std::fs::File::create(
+                    scratch.path().join("compositor.log"),
+                )?)
+                .spawn()?,
+        );
+        Ok(Self {
+            _compositor: compositor,
+            probe,
+            socket: nested_socket(&runtime)?,
+            runtime,
+            _scratch: scratch,
+        })
+    }
+
+    fn client(&self) -> anyhow::Result<Client> {
+        let mut child = Command::new(&self.probe)
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("WAYLAND_DISPLAY", &self.socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let commands = child.stdin.take().context("no probe stdin")?;
+        let stdout = child.stdout.take().context("no probe stdout")?;
+        let (sender, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let client = Client {
+            _probe: KilledOnDrop(child),
+            commands,
+            lines,
+        };
+        client.heard_until("ready")?;
+        Ok(client)
+    }
+}
+
+/// One probe: a client that can also inject input.
+struct Client {
+    _probe: KilledOnDrop,
+    commands: ChildStdin,
+    lines: Receiver<String>,
+}
+
+impl Client {
+    fn heard_until(&self, last: &str) -> anyhow::Result<Vec<String>> {
+        let mut heard = Vec::new();
+        loop {
+            match self.lines.recv_timeout(ANSWER) {
+                Ok(line) if line == last => return Ok(heard),
+                Ok(line) => heard.push(line),
+                Err(error) => bail!("the probe never printed {last}: {error}, {heard:?}"),
+            }
+        }
+    }
+
+    /// Sends the commands and returns what the client heard meanwhile.
+    fn after(&mut self, commands: &[&str]) -> anyhow::Result<Vec<String>> {
+        for command in commands {
+            writeln!(self.commands, "{command}")?;
+        }
+        writeln!(self.commands, "settle")?;
+        self.heard_until("settled")
+    }
+}
+
+fn nested_socket(runtime: &Path) -> anyhow::Result<String> {
+    let started = Instant::now();
+    loop {
+        let found = std::fs::read_dir(runtime)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with("wayland-") && !name.ends_with(".lock"));
+        if let Some(socket) = found {
+            return Ok(socket);
+        }
+        if started.elapsed() > STARTUP {
+            bail!("the nested compositor did not start");
+        }
+        sleep(POLL);
+    }
+}
+
+fn has(heard: &[String], line: &str) -> bool {
+    heard.iter().any(|heard| heard == line)
+}
+
+#[test]
+#[ignore = "needs a host Wayland display and the input_probe example"]
+fn a_pointer_lock_outlives_the_constraint_of_another_window() -> anyhow::Result<()> {
+    let session = Session::start()?;
+    let mut client = session.client()?;
+    let locked = client.after(&[
+        "window 400 300",
+        "window 400 300",
+        "move 50 50",
+        "push 1 1",
+        "lock-pointer 0",
+        "lock-pointer 1",
+    ])?;
+    ensure!(has(&locked, "pointer locked 1"), "{locked:?}");
+    ensure!(!has(&locked, "pointer locked 0"), "{locked:?}");
+
+    let pushed = client.after(&["free-pointer 0", "push 20 0", "push 2000 0"])?;
+    ensure!(
+        !pushed.iter().any(|line| line.starts_with("pointer")),
+        "the lock was let go: {pushed:?}"
+    );
+    Ok(())
+}
