@@ -52,6 +52,7 @@ use crownpositor_shell::snapshot::SnapshotHandle;
 use std::{collections::HashMap, time::Instant};
 
 use smithay::{
+    backend::renderer::utils::with_renderer_surface_state,
     desktop::{
         LayerSurface, PopupManager, Window, WindowSurfaceType, layer_map_for_output,
         space::SpaceElement, utils::under_from_surface_tree,
@@ -992,6 +993,24 @@ impl Shell {
             .iter()
             .position(|entry| &entry.surface == surface)?;
         Some(self.unmapped.remove(index))
+    }
+
+    /// Puts back a window that [`Self::take_unmapped`] took out, for a later try.
+    pub fn keep_unmapped(&mut self, window: UnmappedWindow) {
+        self.unmapped.push(window);
+    }
+
+    /// The surfaces waiting in `unmapped` that already show a buffer.
+    pub fn drawn_unmapped_surfaces(&self) -> Vec<WlSurface> {
+        self.unmapped
+            .iter()
+            .map(|entry| &entry.surface)
+            .filter(|surface| {
+                with_renderer_surface_state(surface, |state| state.buffer().is_some())
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect()
     }
 
     pub fn next_cascade(&mut self) -> usize {

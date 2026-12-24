@@ -347,7 +347,7 @@ impl State {
             toplevel.send_close();
             return None;
         }
-        let location = placeholder
+        let Some(location) = placeholder
             .and_then(|placeholder| self.shell.location(placeholder))
             .or(fullscreen_on)
             .or_else(|| carried.and_then(|_| self.carried_location()))
@@ -357,7 +357,11 @@ impl State {
                     .and_then(|target| self.launch_location(target))
             })
             .or_else(|| self.shell.rule_location(&rules))
-            .or_else(|| self.shell.default_location())?;
+            .or_else(|| self.shell.default_location())
+        else {
+            self.shell.keep_unmapped(unmapped);
+            return None;
+        };
         let Some(area) = self
             .shell
             .workspace(location)
@@ -499,6 +503,15 @@ impl State {
 
         let _ = toplevel;
         Some(id)
+    }
+
+    /// Maps the windows that drew their first frame while no monitor was
+    /// there to show them. Nothing else would: a client that waits for its
+    /// window to appear does not commit again.
+    pub fn map_windows_without_monitor(&mut self) {
+        for surface in self.shell.drawn_unmapped_surfaces() {
+            self.map_pending(&surface, CommittedBuffer::Attached);
+        }
     }
 }
 

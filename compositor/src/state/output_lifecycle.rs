@@ -23,6 +23,7 @@ impl State {
         self.lock_outputs_changed();
         self.check_clamshell();
         self.shell.hand_keyboard_back();
+        self.map_windows_without_monitor();
         self.reconcile_agent_workspaces();
         self.queue_redraw();
         tracing::debug!(output = output.name(), "output added");
