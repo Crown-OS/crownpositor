@@ -28,6 +28,8 @@ pub struct CaptureSession {
     pub shown_on: Option<Output>,
     /// Something on the source may have changed since the last frame.
     pub dirty: bool,
+    /// The refresh interval a window or workspace source is paced by.
+    pub source_interval: Option<Duration>,
     pub last_frame_at: Option<Duration>,
     /// Wakes the loop once the frame-rate cap allows the next frame.
     pub pacing_timer: Option<RegistrationToken>,
@@ -66,6 +68,12 @@ impl RenderTargets {
 }
 
 impl CaptureSession {
+    /// The shortest time between two frames: what the client asked for, or
+    /// the refresh interval of a source nothing else paces.
+    pub fn frame_interval(&self) -> Option<Duration> {
+        self.protocol.frame_interval().max(self.source_interval)
+    }
+
     pub fn new(protocol: ScreencastSession, source: CaptureSource) -> Self {
         Self {
             protocol,
@@ -75,6 +83,7 @@ impl CaptureSession {
             },
             source,
             dirty: true,
+            source_interval: None,
             last_frame_at: None,
             pacing_timer: None,
             sync: None,

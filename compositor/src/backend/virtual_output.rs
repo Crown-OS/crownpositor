@@ -62,6 +62,13 @@ impl VirtualOutputs {
         )
     }
 
+    /// Whether the compositor ticks `output` itself.
+    pub(super) fn has_clock(&self, output: &Output) -> bool {
+        self.heads
+            .iter()
+            .any(|head| head.output == *output && !matches!(head.owner, Owner::Client(_)))
+    }
+
     pub fn compositor_owned(&self) -> Option<&Output> {
         self.heads
             .iter()

@@ -15,6 +15,7 @@ use wayland_client::{
         wl_buffer::WlBuffer,
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
+        wl_output::{self, WlOutput},
         wl_registry,
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
@@ -83,6 +84,8 @@ struct Probe {
     capture_size: Option<(i32, i32)>,
     captures: u32,
     is_frame_over: bool,
+    /// Of the output, in frames in 1000 seconds.
+    refresh: i32,
 }
 
 impl Probe {
@@ -125,6 +128,7 @@ fn main() -> anyhow::Result<()> {
     let compositor: WlCompositor = globals.bind(&handle, 4..=6, ())?;
     let wm_base: XdgWmBase = globals.bind(&handle, 1..=6, ())?;
     let shm: WlShm = globals.bind(&handle, 1..=1, ())?;
+    let _output: WlOutput = globals.bind(&handle, 1..=1, ())?;
     let _toplevels: ExtForeignToplevelListV1 = globals.bind(&handle, 1..=1, ())?;
     let sources: ExtForeignToplevelImageCaptureSourceManagerV1 =
         globals.bind(&handle, 1..=1, ())?;
@@ -150,6 +154,7 @@ fn main() -> anyhow::Result<()> {
         capture_size: None,
         captures: 0,
         is_frame_over: false,
+        refresh: 0,
     };
     probe.wait_until(&mut queue, "configure", |probe| probe.is_configured)?;
     probe.window.draw(&handle);
@@ -181,8 +186,10 @@ fn main() -> anyhow::Result<()> {
     let afterwards = probe.count_callbacks(&mut queue, AFTERWARDS, |_| {})?;
 
     println!(
-        "captures={} callbacks_while_captured={captured} callbacks_afterwards={afterwards} backwards={}",
-        probe.captures, probe.callbacks.backwards
+        "captures={} callbacks_while_captured={captured} refreshes={} callbacks_afterwards={afterwards} backwards={}",
+        probe.captures,
+        probe.refresh / 1000 * CAPTURE_TIME.as_secs() as i32,
+        probe.callbacks.backwards
     );
     Ok(())
 }
@@ -331,6 +338,21 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Probe {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<WlOutput, ()> for Probe {
+    fn event(
+        probe: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Mode { refresh, .. } = event {
+            probe.refresh = refresh;
+        }
     }
 }
 

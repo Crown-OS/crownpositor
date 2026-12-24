@@ -289,6 +289,16 @@ impl BackendState {
         }
     }
 
+    /// Whether frames reach `output` now: not while its panel is off, nor
+    /// while another VT owns the hardware.
+    pub fn is_presenting(&self, output: &Output) -> bool {
+        match self {
+            Self::Unset => false,
+            Self::Winit(_) => true,
+            Self::Kms(kms) => reconfigure::is_presenting(kms, output),
+        }
+    }
+
     /// Whether an output's panel is powered, or `None` if it has no panel.
     pub fn output_power(&self, output: &Output) -> Option<bool> {
         match self {
