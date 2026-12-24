@@ -1,3 +1,4 @@
+pub mod child;
 pub mod controls;
 pub mod process_env;
 pub mod runtime;
