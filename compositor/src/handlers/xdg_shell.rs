@@ -16,6 +16,7 @@ use smithay::{
     },
 };
 
+use crownpositor_wayland::orphaned_popup;
 use protocols::crownos_android_shell::SizeLock;
 
 use super::{committed_buffer::CommittedBuffer, xdg_decoration::requested_chrome};
@@ -77,6 +78,7 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        orphaned_popup::popup_created(&surface);
         self.shell.unconstrain_popup(&surface);
         if let Err(err) = self.shell.popups.track_popup(PopupKind::Xdg(surface)) {
             tracing::warn!(%err, "failed to track a popup");
@@ -101,7 +103,9 @@ impl XdgShellHandler for State {
         surface.send_repositioned(token);
     }
 
-    fn popup_destroyed(&mut self, _surface: PopupSurface) {}
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        orphaned_popup::popup_destroyed(&surface);
+    }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
         if let Some(window) = self.window_for(&surface) {

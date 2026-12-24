@@ -3,6 +3,7 @@ pub mod client;
 pub mod client_identity;
 pub mod committed_buffer;
 pub mod development_override;
+pub mod orphaned_popup;
 pub mod privilege;
 mod same_file;
 pub mod surface;
