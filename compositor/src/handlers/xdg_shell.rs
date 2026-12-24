@@ -554,7 +554,7 @@ fn auto_float(
         return true;
     }
     // A max size small in both axes is a dialog by any other name.
-    max.w > 0 && max.h > 0 && max.w * 2 < area.w && max.h * 2 < area.h
+    max.w > 0 && max.h > 0 && max.w.saturating_mul(2) < area.w && max.h.saturating_mul(2) < area.h
 }
 
 /// A frameless window with no title, like DaVinci Resolve's loading screen:
@@ -828,6 +828,12 @@ mod tests {
             !auto_float(None, None, false, (400, 300).into(), unset(), area()),
             "a minimum size alone is not a dialog"
         );
+    }
+
+    #[test]
+    fn an_unlimited_max_size_still_tiles() {
+        let unlimited = Size::from((i32::MAX, i32::MAX));
+        assert!(!auto_float(None, None, false, unset(), unlimited, area()));
     }
 
     #[test]
