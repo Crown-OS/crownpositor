@@ -283,6 +283,15 @@ impl Clients {
         self.exchange()
     }
 
+    /// Every client that answers acks its last configure and draws the size it
+    /// was given. Returns the acks for the shell.
+    pub fn settle(&mut self) -> anyhow::Result<Vec<(WlSurface, Serial)>> {
+        self.exchange()?;
+        self.respond();
+        self.exchange()?;
+        Ok(std::mem::take(&mut self.host.acks))
+    }
+
     fn index_of(&self, surface: &WlSurface) -> Option<usize> {
         self.host.windows.iter().position(|window| {
             window

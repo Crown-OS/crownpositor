@@ -10,6 +10,7 @@ mod agent_workspaces;
 mod chosen_placement;
 mod clients;
 mod cross_monitor;
+mod fuzz;
 mod keyboard_handover;
 mod output_info;
 mod overview_scope;
