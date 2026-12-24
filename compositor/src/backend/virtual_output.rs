@@ -21,7 +21,10 @@ use smithay::{
 use protocols::crownos_virtual_output::{CloseReason, VirtualMode, VirtualOutput, full_name};
 
 use crate::{
-    backend::present::{self, RefreshCycle, ReleasedClients},
+    backend::{
+        headless::FrameClock,
+        present::{self, RefreshCycle, ReleasedClients},
+    },
     shell::{
         monitor::{OutputDescriptor, Presence},
         output_kind::OutputKind,
@@ -41,6 +44,8 @@ pub(super) enum Owner {
 struct VirtualHead {
     owner: Owner,
     output: Output,
+    /// The frame clock of a compositor-owned output.
+    clock: Option<FrameClock>,
     frame_requested: bool,
     /// What the owner was last told the window in front is called.
     front_title: Option<String>,
@@ -62,6 +67,13 @@ impl VirtualOutputs {
         )
     }
 
+    pub fn compositor_owned(&self) -> Option<&Output> {
+        self.heads
+            .iter()
+            .find(|head| matches!(head.owner, Owner::Compositor))
+            .map(|head| &head.output)
+    }
+
     /// Whether the compositor ticks `output` itself.
     pub(super) fn has_clock(&self, output: &Output) -> bool {
         self.heads
@@ -69,11 +81,21 @@ impl VirtualOutputs {
             .any(|head| head.output == *output && !matches!(head.owner, Owner::Client(_)))
     }
 
-    pub fn compositor_owned(&self) -> Option<&Output> {
+    pub(super) fn set_clock(&mut self, output: &Output, clock: FrameClock) {
+        if let Some(head) = self.heads.iter_mut().find(|head| head.output == *output) {
+            head.clock = Some(clock);
+        }
+    }
+
+    /// The frame clocks of `output`, or of every compositor-owned output.
+    pub(super) fn clocks_mut(
+        &mut self,
+        output: Option<&Output>,
+    ) -> impl Iterator<Item = &mut FrameClock> {
         self.heads
-            .iter()
-            .find(|head| matches!(head.owner, Owner::Compositor))
-            .map(|head| &head.output)
+            .iter_mut()
+            .filter(move |head| output.is_none_or(|output| head.output == *output))
+            .filter_map(|head| head.clock.as_mut())
     }
 
     pub(super) fn request_frame(&mut self, output: &Output) {
@@ -153,6 +175,7 @@ impl State {
         self.virtual_outputs.heads.push(VirtualHead {
             owner,
             output: output.clone(),
+            clock: None,
             frame_requested: true,
             front_title: None,
         });
@@ -271,13 +294,16 @@ pub fn begin_frames(state: &mut State) -> Vec<Output> {
     let now: Duration = state.wayland.clock.now().into();
     let mut released = ReleasedClients::default();
     for output in &outputs {
-        present::signal_commit_timers(
+        let timed_commit_waits = present::signal_commit_timers(
             &state.shell,
             output,
             &state.input.cursor,
             now,
             &mut released,
         );
+        if timed_commit_waits {
+            state.wake_compositor_outputs(Some(output));
+        }
     }
     state.clear_blockers(released);
 
@@ -285,6 +311,7 @@ pub fn begin_frames(state: &mut State) -> Vec<Output> {
         let animated = state.shell.is_animating_on(output);
         state.shell.advance_output_animations(output, now, None);
         if animated {
+            state.wake_compositor_outputs(Some(output));
             state.queue_redraw_for_agent_output(output);
         }
         state.capture.mark_output_damaged(output);
