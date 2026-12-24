@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-const UNKNOWN_REFRESH_INTERVAL: Duration = Duration::from_millis(16);
+pub const UNKNOWN_REFRESH_INTERVAL: Duration = Duration::from_millis(16);
 
 /// How long to wait for the vblank a frame without damage does not get.
 ///

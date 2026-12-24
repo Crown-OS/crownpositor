@@ -21,7 +21,7 @@ use smithay::{
 use protocols::crownos_virtual_output::{CloseReason, VirtualMode, VirtualOutput, full_name};
 
 use crate::{
-    backend::present::{self, ReleasedClients},
+    backend::present::{self, RefreshCycle, ReleasedClients},
     shell::{
         monitor::{OutputDescriptor, Presence},
         output_kind::OutputKind,
@@ -318,7 +318,10 @@ pub fn end_frames(state: &mut State, outputs: &[Output]) {
             layer.take_presentation_feedback(&mut feedback, |_, _| Some(output.clone()), flags);
             layer.send_frame(output, now, throttle, |_, _| Some(output.clone()));
         }
-        state.input.cursor.send_frame(output, now, throttle);
+        state
+            .input
+            .cursor
+            .send_frame(output, now, throttle, |_| true);
 
         feedback.presented::<_, smithay::utils::Monotonic>(
             presented,
@@ -332,7 +335,13 @@ pub fn end_frames(state: &mut State, outputs: &[Output]) {
     // their FIFO barriers are released as "shown nowhere else".
     let mut released = ReleasedClients::default();
     for output in outputs {
-        present::signal_fifo_barriers(&state.shell, output, &state.input.cursor, &mut released);
+        present::signal_fifo_barriers(
+            &state.shell,
+            output,
+            &state.input.cursor,
+            RefreshCycle::next(),
+            &mut released,
+        );
     }
     state.clear_blockers(released);
 }

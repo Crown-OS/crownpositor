@@ -66,7 +66,7 @@ use crate::{
         kms::{
             KmsState,
             deep_color::{color_formats, wants_deep_color, wants_hdr},
-            estimated_vblank::estimated_vblank_delay,
+            estimated_vblank::{UNKNOWN_REFRESH_INTERVAL, estimated_vblank_delay},
             feedback::SurfaceFeedback,
             hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
@@ -75,7 +75,7 @@ use crate::{
             tearing::{BufferLayout, FlipOutcome, FrameShape, Tearing},
             vrr::VrrGate,
         },
-        present::{self, ReleasedClients},
+        present::{self, CurrentCycle, RefreshCycle, ReleasedClients},
         render::{CrownAllocator, DmabufExporter},
     },
     color::output::ScanoutDepth,
@@ -113,6 +113,8 @@ pub struct Surface {
     pub compositor: SurfaceCompositor,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
+    /// Begins with each vblank, real or estimated.
+    refresh_cycle: CurrentCycle,
     pub present_watch: PresentWatch,
     /// Every backdrop's blur pyramid on this output, kept across frames.
     pub blur: BlurCache,
@@ -179,6 +181,14 @@ impl Surface {
         self.corners = Default::default();
         self.canvases = Default::default();
         self.compositor.reset_buffers();
+    }
+
+    fn current_refresh_cycle(&mut self) -> RefreshCycle {
+        let interval = self
+            .frame_clock
+            .refresh_interval()
+            .unwrap_or(UNKNOWN_REFRESH_INTERVAL);
+        self.refresh_cycle.at(self.frame_clock.now(), interval)
     }
 
     /// Stops waiting for a page flip whose event can no longer come, because
@@ -412,6 +422,7 @@ pub fn enable_head(
             route: RoutePolicy::default(),
             can_render_locally,
             compositor,
+            refresh_cycle: CurrentCycle::begin(frame_clock.now()),
             frame_clock,
             // First frame right away.
             redraw_state: RedrawState::Queued,
@@ -889,8 +900,9 @@ fn render_surface(
         "frame prepared"
     );
     let now = common.start_time.elapsed();
-    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now);
-    present::signal_fifo_barriers(shell, &surface.output, &input.cursor, &mut released);
+    let cycle = surface.current_refresh_cycle();
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
 
     if outcome == RenderOutcome::Submitted {
         surface.locked_frame_in_flight = Some(shell.is_locked());
@@ -1094,7 +1106,38 @@ fn on_estimated_vblank(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
         .presented(PresentationEvent::Estimated, needs_frame)
     {
         tracing::debug!(state = ?surface.redraw_state, "ignoring stale estimated vblank");
+        return;
     }
+    start_refresh_cycle(state, node, crtc);
+}
+
+/// Answers the surfaces that already had their turn in the cycle that just
+/// ended. A queued frame answers them itself once it is drawn.
+fn start_refresh_cycle(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
+    let State {
+        backend,
+        shell,
+        common,
+        input,
+        ..
+    } = state;
+    let Some(surface) = backend
+        .kms()
+        .and_then(|kms| kms.devices.get_mut(&node))
+        .and_then(|device| device.surfaces.get_mut(&crtc))
+    else {
+        return;
+    };
+    surface.refresh_cycle = CurrentCycle::begin(surface.frame_clock.now());
+    if surface.redraw_state.is_queued() {
+        return;
+    }
+    let cycle = surface.current_refresh_cycle();
+    let mut released = ReleasedClients::default();
+    let now = common.start_time.elapsed();
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
+    state.clear_blockers(released);
 }
 
 /// The hardware told us a frame lit up: anchor the frame clock, resolve
@@ -1192,6 +1235,7 @@ pub fn on_vblank(
         }
         surface.frame_clock.presented(presentation_time);
     }
+    start_refresh_cycle(state, node, crtc);
 }
 
 fn ready_to_submit(empty: bool, failed: bool) -> bool {
