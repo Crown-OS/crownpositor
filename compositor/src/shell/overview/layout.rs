@@ -118,6 +118,7 @@ impl SpaceControl {
             true => Some(self.flip.take().unwrap_or_else(|| self.snapshot())),
             false => None,
         };
+        let held = self.held();
         self.fingerprint = Fingerprint::of(monitor);
         self.canvas = Canvas::new(
             Rectangle::from_size(monitor.geometry().size),
@@ -139,6 +140,10 @@ impl SpaceControl {
                 self.sizes.push(tile.target().size);
             }
             scene::grid(self.canvas, &self.sizes, &self.metrics, &mut page.grid);
+        }
+
+        if let Some(held) = held {
+            self.keep_holding(held);
         }
 
         let previews = monitor.workspaces().len();

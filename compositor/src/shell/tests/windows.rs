@@ -8,6 +8,7 @@ use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
+use spacecontrol::interaction::Release;
 
 use super::{
     Fixture,
@@ -142,6 +143,76 @@ fn closing_a_window_does_not_focus_a_minimized_one() -> anyhow::Result<()> {
     desk.close(windows[2])?;
 
     assert_eq!(desk.workspace()?.focus(), Some(windows[0]));
+    Ok(())
+}
+
+#[test]
+fn a_carried_window_is_the_one_dropped_when_another_closes() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    let windows = desk.open_many(3)?;
+    desk.fixture.shell.toggle_overview();
+    desk.frames(120);
+
+    let carried = windows[1];
+    let monitor = desk.fixture.monitor(&desk.output)?;
+    let space = monitor.spacecontrol();
+    let slot = (0..3)
+        .find(|&index| space.window(index) == Some(carried))
+        .context("not in the grid")?;
+    let cell = space.grid()[slot];
+    let start = cell.loc + Point::from((cell.size.w / 2.0, cell.size.h / 2.0));
+    let id = monitor.id();
+    let end = start + Point::from((0.0, 40.0));
+    if let Some(monitor) = desk.fixture.shell.monitor_by_id_mut(id) {
+        monitor.spacecontrol_mut().press(start);
+        monitor.spacecontrol_mut().motion(end);
+    }
+    desk.close(windows[0])?;
+    desk.frames(2);
+
+    let space = desk
+        .fixture
+        .shell
+        .monitor_by_id_mut(id)
+        .context("monitor")?
+        .spacecontrol_mut();
+    let dropped = match space.release(end) {
+        Release::Returned { window, .. } => space.window(window),
+        other => anyhow::bail!("{other:?}"),
+    };
+    assert_eq!(dropped, Some(carried));
+    Ok(())
+}
+
+#[test]
+fn a_press_in_the_overview_picks_the_pressed_window_when_another_closes() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    let windows = desk.open_many(3)?;
+    desk.fixture.shell.toggle_overview();
+    desk.frames(120);
+
+    let monitor = desk.fixture.monitor(&desk.output)?;
+    let id = monitor.id();
+    let cell = monitor.spacecontrol().grid()[1];
+    let pressed = monitor.spacecontrol().window(1);
+    assert_eq!(pressed, Some(windows[1]));
+    let at = cell.loc + Point::from((cell.size.w / 2.0, cell.size.h / 2.0));
+    if let Some(monitor) = desk.fixture.shell.monitor_by_id_mut(id) {
+        monitor.spacecontrol_mut().press(at);
+    }
+    desk.close(windows[0])?;
+    desk.frames(2);
+
+    let monitor = desk
+        .fixture
+        .shell
+        .monitor_by_id_mut(id)
+        .context("monitor")?;
+    if let Release::Click(spacecontrol::interaction::Target::Window(index)) =
+        monitor.spacecontrol_mut().release(at)
+    {
+        assert_eq!(monitor.spacecontrol().window(index), pressed);
+    }
     Ok(())
 }
 

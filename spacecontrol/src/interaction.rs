@@ -400,6 +400,34 @@ impl Interaction {
         self.press.and_then(|press| press.reorder)
     }
 
+    /// What the button went down on, until it comes up.
+    pub fn pressed(&self) -> Option<Target> {
+        self.press.map(|press| press.target)
+    }
+
+    /// Follows what is pressed to its index in a new layout, or lets go of it
+    /// when it is no longer there.
+    pub fn relocate_press(&mut self, target: Option<Target>) {
+        let (Some(press), Some(target)) = (&mut self.press, target) else {
+            self.cancel();
+            return;
+        };
+        press.target = target;
+        match target {
+            Target::Window(window) => {
+                if let Some(carry) = &mut press.carry {
+                    carry.window = window;
+                }
+            }
+            Target::Workspace(workspace) => {
+                if let Some(reorder) = &mut press.reorder {
+                    reorder.workspace = workspace;
+                }
+            }
+            Target::NewWorkspace | Target::Close(_) => {}
+        }
+    }
+
     /// Whether the button went down on something and has not come up yet.
     pub fn is_pressed(&self) -> bool {
         self.press.is_some()
