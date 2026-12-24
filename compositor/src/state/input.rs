@@ -13,7 +13,7 @@ use crate::{
     input::keyboard::HeldControl,
     input::mouse::constraint::PointerLock,
     input::{
-        shortcuts::{AppKeybinds, Bindings, GestureBindings, ModMask},
+        shortcuts::{AppKeybinds, Bindings, GestureBindings, ModifierTap},
         trackpad::gestures::GestureState,
     },
     rendering::cursor::Cursor,
@@ -35,11 +35,9 @@ pub struct InputState {
     /// A held volume or brightness key, stepping again on a timer.
     pub held_control: Option<HeldControl>,
 
-    /// A held modifier-only chord, plus whether an ordinary key was struck while
-    /// it was held. `Super` alone fires on release, and only if nothing else
-    /// happened in between.
-    pub mod_chord_armed: Option<ModMask>,
-    pub mod_chord_polluted: bool,
+    /// `Super` alone fires on release, and only if nothing else happened in
+    /// between.
+    pub modifier_tap: ModifierTap,
 
     /// Global logical coordinates, not per-output.
     pub pointer_location: Point<f64, Logical>,
@@ -85,8 +83,7 @@ impl InputState {
             gesture: GestureState::new(),
             intercepted: HashSet::new(),
             held_control: None,
-            mod_chord_armed: None,
-            mod_chord_polluted: false,
+            modifier_tap: ModifierTap::default(),
             pointer_location: (0.0, 0.0).into(),
             cursor: Cursor::new(&config.appearance.cursor_theme),
             pointer_lock: PointerLock::default(),

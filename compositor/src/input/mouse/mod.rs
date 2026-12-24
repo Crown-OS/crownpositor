@@ -215,6 +215,7 @@ impl State {
         let state = event.state();
         if state == ButtonState::Pressed {
             self.input.app_keybinds.cancel_modifier_chord();
+            self.input.modifier_tap.spoil();
         }
 
         // Before any other return, so that no release can leave the mark set
@@ -377,6 +378,7 @@ impl State {
             return;
         };
         self.input.app_keybinds.cancel_modifier_chord();
+        self.input.modifier_tap.spoil();
 
         if self.scroll_as_pinch(axis_amount::<I>(&event, Axis::Vertical), event.time()) {
             return;
