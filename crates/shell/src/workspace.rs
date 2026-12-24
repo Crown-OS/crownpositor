@@ -188,12 +188,29 @@ impl Workspace {
         self.gaps
     }
 
-    /// At most one, enforced by `set_state` going through here.
+    /// At most one, kept so by [`Self::claim_fullscreen`].
     pub fn fullscreen(&self) -> Option<WindowId> {
         self.tiles
             .iter()
             .find(|tile| !tile.is_minimized() && tile.state() == WindowState::Fullscreen)
             .map(Tile::id)
+    }
+
+    /// Restores every other fullscreen window when window `id` is fullscreen
+    /// on screen: two would both claim the output.
+    pub fn claim_fullscreen(&mut self, id: WindowId) {
+        let claims = |tile: &Tile| !tile.is_minimized() && tile.state() == WindowState::Fullscreen;
+        if !self.tile(id).is_some_and(claims) {
+            return;
+        }
+        for tile in self
+            .tiles
+            .iter_mut()
+            .filter(|tile| tile.id() != id && claims(tile))
+        {
+            tile.restore();
+        }
+        self.dirty.layout = true;
     }
 
     pub fn mode(&self) -> WorkspaceMode {
@@ -280,6 +297,7 @@ impl Workspace {
             self.tiles.insert(insert_at, tile);
         }
         self.focus_stack.push(id);
+        self.claim_fullscreen(id);
         self.dirty.layout = true;
     }
 
@@ -388,6 +406,7 @@ impl Workspace {
             return false;
         };
         tile.unminimize(origin);
+        self.claim_fullscreen(id);
         self.dirty.layout = true;
         true
     }
@@ -398,6 +417,7 @@ impl Workspace {
             return false;
         };
         tile.unminimize_in_place();
+        self.claim_fullscreen(id);
         self.dirty.layout = true;
         true
     }

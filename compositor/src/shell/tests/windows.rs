@@ -1,0 +1,154 @@
+//! Windows on a real `Shell`, each backed by a live client.
+
+use std::time::Duration;
+
+use anyhow::Context;
+use smithay::{
+    output::Output,
+    utils::{Logical, Point},
+};
+
+use super::{
+    Fixture,
+    clients::{Clients, Opening},
+};
+use crate::{
+    layout::WorkspaceMode,
+    shell::{
+        tile::{Tile, WindowState},
+        workspace::Workspace,
+    },
+    utils::id::WindowId,
+};
+
+pub(super) struct Desk {
+    pub(super) clients: Clients,
+    pub(super) fixture: Fixture,
+    pub(super) output: Output,
+}
+
+impl Desk {
+    pub(super) fn new() -> anyhow::Result<Self> {
+        let mut fixture = Fixture::new()?;
+        let output = fixture.plug("DP-1", (1920, 1080));
+        Ok(Self {
+            clients: Clients::new()?,
+            fixture,
+            output,
+        })
+    }
+
+    pub(super) fn open(&mut self) -> anyhow::Result<WindowId> {
+        let tile = self.clients.open(Opening {
+            size: (400, 300),
+            min: (0, 0),
+            max: (0, 0),
+            floating: false,
+            hung: false,
+        })?;
+        let id = tile.id();
+        let location = self
+            .fixture
+            .shell
+            .default_location()
+            .context("no workspace")?;
+        self.fixture.shell.insert_tile(tile, location);
+        self.fixture.shell.focus_mapped(id, None);
+        self.fixture.shell.refresh();
+        Ok(id)
+    }
+
+    pub(super) fn open_many(&mut self, count: usize) -> anyhow::Result<Vec<WindowId>> {
+        (0..count).map(|_| self.open()).collect()
+    }
+
+    pub(super) fn workspace(&self) -> anyhow::Result<&Workspace> {
+        Ok(self.fixture.monitor(&self.output)?.active())
+    }
+
+    pub(super) fn fullscreen(&self) -> anyhow::Result<Vec<WindowId>> {
+        Ok(self
+            .workspace()?
+            .tiles()
+            .iter()
+            .filter(|tile| tile.state() == WindowState::Fullscreen)
+            .map(Tile::id)
+            .collect())
+    }
+
+    pub(super) fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.fixture.shell.advance_output_animations(
+                &self.output,
+                Duration::ZERO,
+                Some(1.0 / 60.0),
+            );
+        }
+    }
+
+    /// Whether the monitor still asks for frames ten seconds from now.
+    pub(super) fn keeps_moving(&mut self) -> anyhow::Result<bool> {
+        self.frames(600);
+        Ok(self.fixture.monitor(&self.output)?.is_animating())
+    }
+}
+
+#[test]
+fn a_shortcut_leaves_one_fullscreen_window() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    let windows = desk.open_many(2)?;
+    for &window in &windows {
+        desk.fixture.shell.focus_window(window);
+        desk.fixture
+            .shell
+            .toggle_window_state(WindowState::Fullscreen);
+        desk.fixture.shell.refresh();
+    }
+
+    assert_eq!(desk.fullscreen()?, vec![windows[1]]);
+    let output = desk.fixture.monitor(&desk.output)?.id();
+    let clicked = desk
+        .fixture
+        .shell
+        .window_under_on(output, Point::<f64, Logical>::from((900.0, 500.0)))
+        .map(|(id, _)| id);
+    assert_eq!(clicked, Some(windows[1]));
+    Ok(())
+}
+
+#[test]
+fn a_client_that_never_answers_does_not_hold_the_layout() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    if desk.workspace()?.mode() == WorkspaceMode::Floating {
+        desk.fixture.shell.toggle_workspace_mode();
+    }
+    let first = desk.open()?;
+    let alone = desk.fixture.shell.tile(first).context("first")?.target();
+    let tile = desk.clients.open(Opening {
+        size: (400, 300),
+        min: (0, 0),
+        max: (0, 0),
+        floating: false,
+        hung: true,
+    })?;
+    let hung = tile.id();
+    let location = desk.fixture.shell.default_location().context("workspace")?;
+    desk.fixture.shell.insert_tile(tile, location);
+    desk.fixture.shell.refresh();
+
+    let beside = desk.fixture.shell.tile(first).context("first")?.target();
+    assert!(beside.size.w < alone.size.w, "the layout waits for {hung}");
+    desk.open()?;
+    std::thread::sleep(Duration::from_millis(350));
+    desk.fixture.shell.refresh();
+    let waiting = desk
+        .fixture
+        .shell
+        .transactions
+        .iter()
+        .filter(|transaction| !transaction.expired(std::time::Instant::now()))
+        .count();
+    assert_eq!(waiting, 0);
+    assert!(!desk.keeps_moving()?);
+    Ok(())
+}
