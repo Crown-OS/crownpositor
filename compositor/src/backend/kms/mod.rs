@@ -14,6 +14,7 @@
 pub use crownpositor_backend_kms::crtc_pool;
 pub mod deep_color;
 pub mod device;
+pub use crownpositor_backend_kms::estimated_vblank;
 pub use crownpositor_backend_kms::feedback;
 pub use crownpositor_backend_kms::hdr_signal;
 use crownpositor_backend_kms::hotplug::{PlugEvent, plug_events};

@@ -66,6 +66,7 @@ use crate::{
         kms::{
             KmsState,
             deep_color::{color_formats, wants_deep_color, wants_hdr},
+            estimated_vblank::estimated_vblank_delay,
             feedback::SurfaceFeedback,
             hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
@@ -981,15 +982,12 @@ fn queue_estimated_vblank_timer(
         return;
     }
 
-    let mut duration = target_presentation_time.saturating_sub(surface.frame_clock.now());
-    if surface.retry_frame {
-        duration = duration.max(
-            surface
-                .frame_clock
-                .refresh_interval()
-                .unwrap_or(Duration::from_millis(16)),
-        );
-    }
+    let duration = estimated_vblank_delay(
+        target_presentation_time,
+        surface.frame_clock.now(),
+        surface.frame_clock.refresh_interval(),
+        surface.retry_frame,
+    );
     match handle.insert_source(Timer::from_duration(duration), move |_, _, state| {
         on_estimated_vblank(state, node, crtc);
         TimeoutAction::Drop
