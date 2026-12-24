@@ -274,12 +274,14 @@ impl State {
     /// `compositor.window_rules`, and `startup` is never updated at all — so
     /// writing from memory would silently discard hand-edited sections.
     fn persist_output_config(&mut self) {
-        let mut on_disk: Compositor = crownos_config::load(Compositor::SECTION);
-        self.derive_output_settings(&mut on_disk);
-        on_disk.output_layouts = self.derive_output_layouts(on_disk.output_layouts);
+        let saved = config::edit_section(Compositor::SECTION, |on_disk: &mut Compositor| {
+            self.derive_output_settings(on_disk);
+            on_disk.output_layouts =
+                self.derive_output_layouts(std::mem::take(&mut on_disk.output_layouts));
+        });
 
-        match crownos_config::save(Compositor::SECTION, &on_disk) {
-            Ok(()) => {
+        match saved {
+            Ok(on_disk) => {
                 // The watcher suppresses the echo of our own write by content
                 // hash, so this will not come back as a config change; keeping
                 // the in-memory copy in step is what stops the next write from

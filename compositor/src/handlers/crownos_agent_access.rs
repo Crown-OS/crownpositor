@@ -102,9 +102,10 @@ impl State {
 
     /// Writes the answer into `agents.ron`; the config watch brings it back.
     fn remember_agent_access(&self, app_id: &str, decision: AccessDecision) {
-        let mut agents: Agents = crownos_config::load(Agents::SECTION);
-        agents.app_access.insert(app_id.to_owned(), decision);
-        if let Err(error) = crownos_config::save(Agents::SECTION, &agents) {
+        let saved = config::edit_section(Agents::SECTION, |agents: &mut Agents| {
+            agents.app_access.insert(app_id.to_owned(), decision);
+        });
+        if let Err(error) = saved {
             tracing::warn!(target: AUDIT, %error, "cannot remember the agent access answer");
         }
     }

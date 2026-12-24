@@ -77,7 +77,7 @@ impl State {
             }
 
             Action::ReloadConfig => {
-                self.apply_config(Config::load());
+                self.apply_config(self.config.current.reload());
             }
 
             Action::Lock => {
