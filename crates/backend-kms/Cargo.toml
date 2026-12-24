@@ -7,5 +7,6 @@ publish = false
 [dependencies]
 crownpositor-core = { path = "../core" }
 smithay = { workspace = true, features = ["desktop","backend_drm","backend_gbm","wayland_frontend"] }
+smithay-drm-extras.workspace = true
 tracing.workspace = true
 thiserror.workspace = true

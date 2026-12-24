@@ -621,6 +621,7 @@ version = "0.1.0"
 dependencies = [
  "crownpositor-core",
  "smithay",
+ "smithay-drm-extras",
  "thiserror 2.0.20",
  "tracing",
 ]
@@ -3155,8 +3156,7 @@ dependencies = [
 [[package]]
 name = "smithay-drm-extras"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa68109eb23955c216dadb780b0a82e5b0d1dd4b649d4a52b59100eb83a30e96"
+source = "git+https://github.com/smithay/smithay.git?rev=e3d461a#e3d461a057ba244d213a8498ec372b0799cca103"
 dependencies = [
  "drm",
 ]

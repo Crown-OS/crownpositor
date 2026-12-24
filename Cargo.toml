@@ -95,6 +95,9 @@ wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
 # cosmic-comp ships.
 [patch.crates-io]
 smithay = { git = "https://github.com/smithay/smithay.git", rev = "e3d461a" }
+# 0.1.0 on crates.io reports neither a connector the kernel removed, as an MST
+# dock does, nor a mode list that changed while the connector stayed connected.
+smithay-drm-extras = { git = "https://github.com/smithay/smithay.git", rev = "e3d461a" }
 
 [patch."https://github.com/crown-os/crownos-protocols"]
 crownos-protocols = { path = "../crownos-protocols" }

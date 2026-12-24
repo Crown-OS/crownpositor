@@ -16,6 +16,7 @@ pub mod deep_color;
 pub mod device;
 pub use crownpositor_backend_kms::feedback;
 pub use crownpositor_backend_kms::hdr_signal;
+use crownpositor_backend_kms::hotplug::{PlugEvent, plug_events};
 pub mod head;
 pub mod head_names;
 pub mod lighting;
@@ -545,11 +546,9 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
 /// "is there a CRTC free for this monitor?" — which is the question `test`
 /// exists to answer. `crtc::assign` does that instead.
 fn device_changed(state: &mut State, node: DrmNode) {
-    use smithay_drm_extras::drm_scanner::DrmScanEvent;
-
     // Scan first, act second: the `head_*` functions need the whole `State`,
     // so the device borrow must not outlive the scan.
-    let events: Vec<DrmScanEvent> = {
+    let events = {
         let Some(device) = state
             .backend
             .kms()
@@ -558,7 +557,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
             return;
         };
         match device.scanner.scan_connectors(&device.drm) {
-            Ok(scan) => scan.into_iter().collect(),
+            Ok(scan) => plug_events(&scan),
             Err(err) => {
                 tracing::error!(%err, %node, "failed to scan connectors");
                 return;
@@ -572,8 +571,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
     let mut appeared = Vec::new();
     for event in events {
         match event {
-            DrmScanEvent::Connected { connector, .. } => {
-                let handle = connector.handle();
+            PlugEvent::Plugged(handle) => {
                 let probed = state
                     .backend
                     .kms()
@@ -582,10 +580,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
                     .and_then(|drm| head::Head::probe(drm, handle));
 
                 let Some(mut probed) = probed else {
-                    tracing::warn!(
-                        connector = connector.interface_id(),
-                        "connector has no usable modes, ignoring"
-                    );
+                    tracing::warn!(connector = ?handle, "connector has no usable modes, ignoring");
                     continue;
                 };
                 if let Some(kms) = state.backend.kms() {
@@ -616,8 +611,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
                 }
                 appeared.push(handle);
             }
-            DrmScanEvent::Disconnected { connector, .. } => {
-                let handle = connector.handle();
+            PlugEvent::Unplugged(handle) => {
                 if let Some(device) = state
                     .backend
                     .kms()
