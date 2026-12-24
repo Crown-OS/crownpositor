@@ -3,6 +3,7 @@ pub mod controls;
 pub mod process_env;
 pub mod runtime;
 pub mod socket;
+pub mod termination;
 pub mod xdg;
 use std::process::ExitCode;
 /// The exit status that tells the tty launcher to start the compositor again.
