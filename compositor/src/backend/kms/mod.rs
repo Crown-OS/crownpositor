@@ -299,11 +299,12 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                     if let Err(err) = kms.libinput.resume() {
                         tracing::error!(?err, "failed to resume libinput");
                     }
-                    for device in kms.devices.values_mut() {
+                    let handle = state.common.event_loop_handle.clone();
+                    for (node, device) in &mut kms.devices {
                         if let Err(err) = device.drm.activate(false) {
                             tracing::error!(%err, node = %device.node, "failed to reactivate DRM");
                         }
-                        for surface in device.surfaces.values_mut() {
+                        for (crtc, surface) in &mut device.surfaces {
                             // The other VT scribbled over the planes; buffer
                             // ages are meaningless now, so force full redraws.
                             surface.compositor.reset_buffers();
@@ -311,6 +312,9 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                                 tracing::warn!(%err, output = surface.output.name(), "failed to read the CRTC state again");
                             }
                             surface.forget_lost_flip();
+                            // Only for a flip that could not be retired: the
+                            // watch may have ended during the pause.
+                            surface::arm_present_watch(&handle, surface, *node, *crtc);
                             surface.reset_tearing();
                             // A panel blanked before the switch stays blanked,
                             // but its CRTC was reset, so the state has to be

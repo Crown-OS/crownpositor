@@ -1014,13 +1014,16 @@ fn queue_estimated_vblank_timer(
 /// Starts checking that the frame just queued reaches the screen. One timer
 /// per output, re-aimed at whichever frame is held when it fires, so a busy
 /// output wakes it about once a second and an idle one not at all.
-fn arm_present_watch(
+pub fn arm_present_watch(
     handle: &calloop::LoopHandle<'static, State>,
     surface: &mut Surface,
     node: DrmNode,
     crtc: crtc::Handle,
 ) {
-    if surface.present_watch.timer.is_some() {
+    if !surface
+        .present_watch
+        .needs_timer(surface.redraw_state.awaiting_flip())
+    {
         return;
     }
     match handle.insert_source(Timer::from_duration(PATIENCE), move |_, _, state| {
