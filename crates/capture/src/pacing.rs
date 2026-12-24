@@ -48,6 +48,21 @@ pub fn next_frame_at(
     (due > now).then_some(due)
 }
 
+/// The time a frame rendered at `now` counts as. A frame that comes less than
+/// an interval late keeps the slot it was due at, so the timer and loop latency
+/// of one frame does not push every later frame back.
+pub fn frame_slot(
+    last_frame_at: Option<Duration>,
+    interval: Option<Duration>,
+    now: Duration,
+) -> Duration {
+    last_frame_at
+        .zip(interval)
+        .map(|(last, interval)| (last + interval, interval))
+        .filter(|(due, interval)| *due <= now && now - *due < *interval)
+        .map_or(now, |(due, _)| due)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +94,62 @@ mod tests {
         let mut ages = SlotAges::default();
         ages.rendered(MAX_SLOTS);
         assert_eq!(ages.age(MAX_SLOTS), 0);
+    }
+
+    /// Frames a session with a `cap` produces in ten seconds when its source is
+    /// damaged every `source` and each render starts `latency` after it is due.
+    fn frames_in_ten_seconds(
+        source: Duration,
+        cap: Duration,
+        latency: impl Fn(u32) -> Duration,
+    ) -> u32 {
+        let end = Duration::from_secs(10);
+        let (mut last, mut frames, mut damaged_at) = (None, 0, Duration::ZERO);
+        loop {
+            let due = next_frame_at(last, Some(cap), damaged_at).unwrap_or(damaged_at);
+            let now = due + latency(frames);
+            if now >= end {
+                return frames;
+            }
+            last = Some(frame_slot(last, Some(cap), now));
+            frames += 1;
+            damaged_at = source * (now.as_nanos() / source.as_nanos() + 1) as u32;
+        }
+    }
+
+    #[test]
+    fn late_renders_do_not_lower_the_frame_rate() {
+        let hertz = |rate: f64| Duration::from_secs_f64(1.0 / rate);
+        let latency = |frame: u32| Duration::from_micros(200 + u64::from(frame * 7919 % 1100));
+        for (source, cap) in [
+            (60.0, 60.0),
+            (59.94, 60.0),
+            (144.0, 60.0),
+            (144.0, 30.0),
+            (165.0, 60.0),
+            (60.0, 30.0),
+            (240.0, 144.0),
+        ] {
+            let ideal = f64::min(source, cap) * 10.0;
+            let kept = frames_in_ten_seconds(hertz(source), hertz(cap), latency);
+            assert!(f64::from(kept) >= ideal * 0.99, "{source} at {cap}: {kept}");
+            assert!(
+                f64::from(kept) <= ideal * 1.01 + 1.0,
+                "{source} at {cap}: {kept}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_after_a_pause_starts_a_new_grid() {
+        let interval = Some(Duration::from_millis(10));
+        let last = Some(Duration::from_millis(100));
+        let at = Duration::from_millis;
+        assert_eq!(frame_slot(None, interval, at(100)), at(100));
+        assert_eq!(frame_slot(last, None, at(105)), at(105));
+        assert_eq!(frame_slot(last, interval, at(112)), at(110));
+        assert_eq!(frame_slot(last, interval, at(120)), at(120));
+        assert_eq!(frame_slot(last, interval, at(900)), at(900));
     }
 
     #[test]

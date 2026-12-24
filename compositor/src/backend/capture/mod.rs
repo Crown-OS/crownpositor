@@ -52,7 +52,7 @@ use crate::backend::capture::{
 
 use crate::{
     backend::capture::{
-        pacing::next_frame_at,
+        pacing::{frame_slot, next_frame_at},
         render::{Outcome, Scene, capture_frame},
         source::{CaptureSource, View},
     },
@@ -390,7 +390,11 @@ fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
 
         session.dirty = false;
         if matches!(outcome, Ok(Outcome::Rendered(_))) {
-            session.last_frame_at = Some(now);
+            session.last_frame_at = Some(frame_slot(
+                session.last_frame_at,
+                session.protocol.frame_interval(),
+                now,
+            ));
         }
         if let Some((output, windows)) = callbacks {
             for window in &windows {
