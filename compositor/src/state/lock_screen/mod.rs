@@ -202,6 +202,7 @@ impl State {
         self.input.frame_press = None;
         self.release_injected_input();
         self.dismiss_menu();
+        self.dismiss_every_popup();
         self.input.gesture = GestureState::new();
         self.shell.cancel_workspace_swipe();
         for monitor in self.shell.monitors_mut() {

@@ -309,8 +309,9 @@ impl State {
             return;
         };
         let target = self.shell.keyboard_focus();
+        let previous = keyboard.current_focus();
 
-        if keyboard.current_focus() == target {
+        if previous == target {
             return;
         }
 
@@ -321,6 +322,7 @@ impl State {
         // `wl_keyboard.enter`, and smithay only reports focus after the enter.
         let seat = self.wayland.seat.clone();
         self.offer_selections_to(&seat, target.as_ref());
+        self.dismiss_popups_on_focus(previous.as_ref(), target.as_ref());
         keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
         self.sync_shortcuts_inhibitors();
         self.release_unfocused_pointer_constraint();

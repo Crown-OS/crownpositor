@@ -12,6 +12,7 @@ use crate::{
     input::decoration::{FramePress, LastClick},
     input::keyboard::HeldControl,
     input::mouse::constraint::PointerLock,
+    input::popup_grab::PopupGrabs,
     input::{
         shortcuts::{AppKeybinds, Bindings, GestureBindings, ModifierTap},
         trackpad::gestures::GestureState,
@@ -47,6 +48,8 @@ pub struct InputState {
     pub cursor: Cursor,
     /// The pointer constraint in force, if any.
     pub pointer_lock: PointerLock,
+    /// Client menus that close on a press outside of their client.
+    pub popup_grabs: PopupGrabs,
 
     /// The window control the pointer is over, if any. Only the renderer reads
     /// it — a hovered control lifts rather than changing what a click does.
@@ -87,6 +90,7 @@ impl InputState {
             pointer_location: (0.0, 0.0).into(),
             cursor: Cursor::new(&config.appearance.cursor_theme),
             pointer_lock: PointerLock::default(),
+            popup_grabs: PopupGrabs::default(),
             hovered_control: None,
             frame_press: None,
             last_frame_click: None,

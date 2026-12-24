@@ -251,3 +251,72 @@ fn input_held_at_the_session_lock_does_not_stay_down() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a host Wayland display and the input_probe example"]
+fn a_menu_closes_on_a_press_outside_of_its_client() -> anyhow::Result<()> {
+    let session = Session::start()?;
+    let mut behind = session.client()?;
+    behind.after(&["window 900 700"])?;
+    let mut client = session.client()?;
+    let opened = client.after(&[
+        "window 400 300",
+        "move 50 50",
+        "button 272 1",
+        "button 272 0",
+        "menu 0",
+        "menu 1",
+    ])?;
+    ensure!(
+        has(&opened, "pointer button 272 released") && !has(&opened, "menu done 1"),
+        "{opened:?}"
+    );
+
+    let menu = client.after(&[
+        "move 50 50",
+        "push -140 -90",
+        "button 272 1",
+        "button 272 0",
+    ])?;
+    ensure!(has(&menu, "pointer enter 1"), "{menu:?}");
+    let submenu = client.after(&[
+        "move 50 50",
+        "push -100 -50",
+        "button 272 1",
+        "button 272 0",
+    ])?;
+    ensure!(has(&submenu, "pointer enter 2"), "{submenu:?}");
+    let window = client.after(&["move 50 50", "push 96 108", "button 272 1", "button 272 0"])?;
+    ensure!(has(&window, "pointer enter 0"), "{window:?}");
+    for heard in [&menu, &submenu, &window] {
+        ensure!(
+            has(heard, "pointer button 272 pressed")
+                && !heard.iter().any(|line| line.starts_with("menu done")),
+            "a press on its own client closed a menu: {heard:?}"
+        );
+    }
+
+    behind.after(&[])?;
+    let outside = client.after(&["move 50 50", "push -260 0", "button 272 1", "button 272 0"])?;
+    let closed: Vec<&String> = outside
+        .iter()
+        .filter(|line| line.starts_with("menu done"))
+        .collect();
+    ensure!(
+        closed == ["menu done 2", "menu done 1"],
+        "the topmost menu closes first: {outside:?}"
+    );
+    let below = behind.after(&[])?;
+    ensure!(
+        !below.iter().any(|line| line.starts_with("pointer button")),
+        "the press that closed the menu went through it: {below:?}"
+    );
+
+    client.after(&["button 272 1", "button 272 0"])?;
+    let below = behind.after(&[])?;
+    ensure!(
+        has(&below, "pointer button 272 pressed") && has(&below, "pointer button 272 released"),
+        "the next click is lost: {below:?}"
+    );
+    Ok(())
+}

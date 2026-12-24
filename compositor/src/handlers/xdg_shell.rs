@@ -1,5 +1,6 @@
 use smithay::{
     desktop::{PopupKind, Window},
+    input::Seat,
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
@@ -82,7 +83,12 @@ impl XdgShellHandler for State {
         }
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, _serial: Serial) {
+        // Menus of an agent or a guest are not the user's to close.
+        if Seat::from_resource(&seat).is_some_and(|seat| seat == self.wayland.seat) {
+            self.input.popup_grabs.push(surface);
+        }
+    }
 
     fn reposition_request(
         &mut self,

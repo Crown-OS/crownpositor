@@ -4,6 +4,7 @@ pub mod injected;
 pub mod keyboard;
 pub mod libinput;
 pub mod mouse;
+pub mod popup_grab;
 pub mod shortcuts;
 mod switch;
 mod tablet;
