@@ -482,7 +482,7 @@ pub fn disable_head(state: &mut State, node: DrmNode, connector: connector::Hand
 /// whether the head stays in the registry afterwards.
 fn remove_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
     let handle = state.common.event_loop_handle.clone();
-    let Some(surface) = state
+    let Some(mut surface) = state
         .backend
         .kms()
         .and_then(|kms| kms.devices.get_mut(&node))
@@ -492,10 +492,8 @@ fn remove_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
     };
 
     // A parked estimated-vblank timer would fire into a dead output.
-    match surface.redraw_state {
-        RedrawState::WaitingForEstimatedVBlank(token)
-        | RedrawState::WaitingForEstimatedVBlankAndQueued(token) => handle.remove(token),
-        _ => {}
+    if let Some(token) = surface.redraw_state.cancel() {
+        handle.remove(token);
     }
     if let Some(token) = surface.present_watch.timer {
         handle.remove(token);
@@ -636,7 +634,9 @@ fn render_surface(
     // A blanked panel has no CRTC to commit to. The request is dropped rather
     // than parked, because waking up queues its own redraw.
     if !surface.powered {
-        surface.redraw_state = RedrawState::Idle;
+        if let Some(token) = surface.redraw_state.cancel() {
+            handle.remove(token);
+        }
         shell.output_drew_locked(&surface.output);
         return released;
     }
