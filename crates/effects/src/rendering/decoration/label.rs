@@ -11,22 +11,17 @@
 
 use std::collections::HashMap;
 
-use std::sync::Arc;
-
-use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, fontdb,
-};
+use cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping, SwashCache, Weight, fontdb};
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
     utils::{Buffer as BufferCoords, Size, Transform},
 };
 use tiny_skia::Pixmap;
 
-use super::glyphs;
+use super::{glyphs, system_fonts::SystemFonts};
 
 /// Family name the bundled Inter registers under.
 const INTER: &str = "Inter Variable";
-const INTER_FONT_DATA: &[u8] = include_bytes!("../../../resources/fonts/Inter.ttf");
 
 /// Nominal text size in logical pixels. Line height is the usual 1.25×.
 const FONT_SIZE: f32 = 13.0;
@@ -59,7 +54,7 @@ struct CacheKey {
 
 /// Shapes and rasterises titlebar text, caching what it produced.
 pub struct TextRenderer {
-    fonts: FontSystem,
+    fonts: SystemFonts,
     glyphs: SwashCache,
     cache: HashMap<CacheKey, Option<Label>>,
 }
@@ -79,15 +74,10 @@ impl Default for TextRenderer {
 }
 
 impl TextRenderer {
-    /// Loads the bundled Inter and the system's fonts. Costs a fontconfig
-    /// scan once, at startup.
+    /// Starts to load the fonts and does not wait for them.
     pub fn new() -> Self {
-        let mut fonts = FontSystem::new();
-        fonts
-            .db_mut()
-            .load_font_source(fontdb::Source::Binary(Arc::new(INTER_FONT_DATA)));
         Self {
-            fonts,
+            fonts: SystemFonts::load_in_background(),
             glyphs: SwashCache::new(),
             cache: HashMap::new(),
         }
@@ -131,7 +121,8 @@ impl TextRenderer {
         let scale = key.scale_millis as f32 / 1000.0;
         let metrics = Metrics::new(FONT_SIZE * scale, LINE_HEIGHT * scale);
 
-        let mut buffer = Buffer::new(&mut self.fonts, metrics);
+        let fonts = self.fonts.get();
+        let mut buffer = Buffer::new(fonts, metrics);
         let attrs = Attrs::new()
             .family(Family::Name(INTER))
             .weight(if key.bold {
@@ -141,7 +132,7 @@ impl TextRenderer {
             });
 
         {
-            let mut borrowed = buffer.borrow_with(&mut self.fonts);
+            let mut borrowed = buffer.borrow_with(fonts);
             borrowed.set_size(Some(MAX_WIDTH), Some(metrics.line_height));
             borrowed.set_text(&key.text, &attrs, Shaping::Advanced, None);
             borrowed.shape_until_scroll(false);
@@ -156,13 +147,7 @@ impl TextRenderer {
         let height = metrics.line_height.ceil().max(1.0) as i32;
 
         let mut pixmap = Pixmap::new(width as u32, height as u32)?;
-        glyphs::paint(
-            &buffer,
-            &mut self.fonts,
-            &mut self.glyphs,
-            &mut pixmap,
-            key.color,
-        );
+        glyphs::paint(&buffer, fonts, &mut self.glyphs, &mut pixmap, key.color);
         if pixmap.pixels().iter().all(|pixel| pixel.alpha() == 0) {
             return None;
         }
@@ -210,6 +195,7 @@ impl TextRenderer {
     #[allow(dead_code)]
     pub fn load_font(&mut self, data: Vec<u8>) {
         self.fonts
+            .get()
             .db_mut()
             .load_font_source(fontdb::Source::Binary(std::sync::Arc::new(data)));
     }
@@ -223,6 +209,19 @@ mod tests {
     /// every test in this module.
     fn renderer() -> TextRenderer {
         TextRenderer::new()
+    }
+
+    #[test]
+    fn a_title_before_the_fonts_are_there_waits_for_them() {
+        let title_width = |text: &mut TextRenderer| {
+            text.label("Terminal", 1.0, [1.0; 4], true)
+                .map(|label| label.size.w)
+        };
+        let first = title_width(&mut renderer());
+        let mut loaded = renderer();
+        loaded.fonts.get();
+        assert!(first.is_some(), "the bundled Inter draws the first title");
+        assert_eq!(first, title_width(&mut loaded));
     }
 
     #[test]
