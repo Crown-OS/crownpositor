@@ -9,7 +9,7 @@
 
 mod dispatch;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crownos_protocols::window_control::v1::server::{
     crownos_window_control_manager_v1::CrownosWindowControlManagerV1,
@@ -34,18 +34,19 @@ pub struct Placement {
     pub y: i32,
     pub width: i32,
     pub height: i32,
-    pub output: String,
-    pub workspace: String,
+    pub output: Arc<str>,
+    pub workspace: Arc<str>,
 }
 
-/// One mapped window as the protocol describes it.
+/// One mapped window as the protocol describes it. The strings are shared:
+/// a record is made for every window in every loop iteration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowRecord {
     pub key: WindowKey,
     /// Shared with the window's `ext_foreign_toplevel_handle_v1`.
-    pub identifier: String,
-    pub app_id: String,
-    pub title: String,
+    pub identifier: Arc<str>,
+    pub app_id: Arc<str>,
+    pub title: Arc<str>,
     /// 0 when unknown.
     pub pid: i32,
     pub placement: Placement,
@@ -264,9 +265,9 @@ fn announce<D: WindowControlDispatch>(
         return;
     };
     manager.resource.window(&window);
-    window.identifier(record.identifier.clone());
-    window.app_id(record.app_id.clone());
-    window.title(record.title.clone());
+    window.identifier(record.identifier.to_string());
+    window.app_id(record.app_id.to_string());
+    window.title(record.title.to_string());
     window.process(record.pid);
     send_placement(&window, &record.placement);
     window.state(record.flags);
@@ -276,10 +277,10 @@ fn announce<D: WindowControlDispatch>(
 
 fn send_changes(window: &CrownosWindowV1, known: &WindowRecord, record: &WindowRecord) {
     if known.app_id != record.app_id {
-        window.app_id(record.app_id.clone());
+        window.app_id(record.app_id.to_string());
     }
     if known.title != record.title {
-        window.title(record.title.clone());
+        window.title(record.title.to_string());
     }
     if known.pid != record.pid {
         window.process(record.pid);
@@ -298,7 +299,7 @@ fn send_placement(window: &CrownosWindowV1, placement: &Placement) {
         placement.y,
         placement.width,
         placement.height,
-        placement.output.clone(),
-        placement.workspace.clone(),
+        placement.output.to_string(),
+        placement.workspace.to_string(),
     );
 }

@@ -15,7 +15,7 @@ mod dispatch;
 mod interactions;
 mod window_events;
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use crownos_protocols::context::v1::server::{
     crownos_context_manager_v1::CrownosContextManagerV1,
@@ -58,9 +58,9 @@ pub struct Sandbox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextRecord {
     pub key: WindowKey,
-    pub identifier: String,
-    pub app_id: String,
-    pub title: String,
+    pub identifier: Arc<str>,
+    pub app_id: Arc<str>,
+    pub title: Arc<str>,
     pub pid: i32,
     pub sandbox: Sandbox,
     pub placement: Placement,
@@ -501,7 +501,7 @@ impl ContextState {
         if gained_text && bound.sees_windows(paused) {
             for (key, window) in &bound.windows {
                 if let Some(record) = self.known.get(key) {
-                    window.title(record.title.clone());
+                    window.title(record.title.to_string());
                     window.done();
                 }
             }

@@ -23,10 +23,10 @@ pub(super) fn announce<D: ContextDispatch>(
     ) else {
         return;
     };
-    bound.manager.window(&window, record.identifier.clone());
-    window.app_id(record.app_id.clone());
+    bound.manager.window(&window, record.identifier.to_string());
+    window.app_id(record.app_id.to_string());
     if with_text {
-        window.title(record.title.clone());
+        window.title(record.title.to_string());
     }
     window.process(record.pid);
     window.sandbox(
@@ -49,10 +49,10 @@ pub(super) fn send_changes(
     with_text: bool,
 ) {
     if known.app_id != record.app_id {
-        window.app_id(record.app_id.clone());
+        window.app_id(record.app_id.to_string());
     }
     if with_text && known.title != record.title {
-        window.title(record.title.clone());
+        window.title(record.title.to_string());
     }
     if known.pid != record.pid {
         window.process(record.pid);
@@ -84,7 +84,7 @@ fn send_placement(window: &CrownosContextWindowV1, placement: &Placement) {
         placement.y,
         placement.width,
         placement.height,
-        placement.output.clone(),
-        placement.workspace.clone(),
+        placement.output.to_string(),
+        placement.workspace.to_string(),
     );
 }
