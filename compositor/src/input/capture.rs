@@ -217,6 +217,11 @@ impl State {
         self.input.cursor.status = active.cursor;
         active.capture.released();
         self.warp_pointer(target.unwrap_or(active.entered_at), InputTime::now());
+        // The focused client heard of no key while captured, so its modifiers
+        // are the ones from before.
+        if let Some(keyboard) = self.wayland.seat.get_keyboard() {
+            keyboard.advertise_modifier_state(self);
+        }
         self.queue_pointer_redraw();
         tracing::debug!("input released");
     }

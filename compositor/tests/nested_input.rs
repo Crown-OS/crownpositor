@@ -190,3 +190,29 @@ fn a_pointer_lock_outlives_the_constraint_of_another_window() -> anyhow::Result<
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a host Wayland display and the input_probe example"]
+fn modifiers_changed_in_a_capture_reach_the_focused_window() -> anyhow::Result<()> {
+    let session = Session::start()?;
+    let mut client = session.client()?;
+    let captured = client.after(&[
+        "window 400 300",
+        "capture",
+        "move 99 50",
+        "push 300 0",
+        "key 29 1",
+    ])?;
+    ensure!(has(&captured, "capture entered"), "{captured:?}");
+    ensure!(
+        !has(&captured, "modifiers held=4 locked=0"),
+        "the window heard captured keys: {captured:?}"
+    );
+
+    let released = client.after(&["end-capture"])?;
+    ensure!(
+        has(&released, "modifiers held=4 locked=0"),
+        "the window does not know that Ctrl is down: {released:?}"
+    );
+    Ok(())
+}
