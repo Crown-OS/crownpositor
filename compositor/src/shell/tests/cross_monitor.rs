@@ -2,7 +2,7 @@
 
 use anyhow::Context;
 use crownos_config::schema::WorkspaceScope;
-use smithay::output::Output;
+use smithay::{output::Output, utils::Point};
 
 use config::Config;
 
@@ -120,5 +120,26 @@ fn only_an_active_workspace_on_a_shown_monitor_is_on_screen() -> anyhow::Result<
     assert!(fixture.shell.is_on_screen(active));
     assert!(!fixture.shell.is_on_screen(inactive));
     assert_eq!(fixture.shell.active_location_on(hidden), None);
+    Ok(())
+}
+
+#[test]
+fn a_swipe_ends_on_the_monitor_it_began_on() -> anyhow::Result<()> {
+    let mut config = Config::default();
+    config.compositor.workspace_scope = WorkspaceScope::PerMonitor;
+    let mut fixture = Fixture::with_config(config)?;
+    let first = fixture.plug("DP-1", (1920, 1080));
+    let second = fixture.plug("DP-2", (1920, 1080));
+    fixture.shell.begin_workspace_swipe();
+    fixture.shell.update_workspace_swipe(0.3);
+
+    let there = fixture.origin(&second)?.to_f64() + Point::from((50.0, 50.0));
+    assert!(fixture.shell.focus_at(there));
+    assert!(fixture.shell.is_swiping_workspaces());
+    fixture.shell.update_workspace_swipe(0.1);
+    fixture.shell.end_workspace_swipe(0.0);
+
+    assert!(!fixture.monitor(&first)?.is_swiping());
+    assert!(!fixture.monitor(&second)?.is_swiping());
     Ok(())
 }
