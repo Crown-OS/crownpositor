@@ -1,6 +1,7 @@
 //! Starts the compositor nested and checks that a client whose agent cursor grant is gone gets
-//! no new cursor on the manager it bound before. Needs a host Wayland display and the probe
-//! built first: `cargo build --example agent_cursor_probe &&
+//! no new cursor on the manager it bound before, and that the seat of its old cursor still
+//! takes requests from clients that have not heard it is gone. Needs a host Wayland display and
+//! the probe built first: `cargo build --example agent_cursor_probe &&
 //! cargo test --test nested_agent_cursor -- --ignored`.
 
 use std::{
@@ -131,6 +132,9 @@ fn a_client_whose_grant_is_gone_gets_no_new_cursor() -> anyhow::Result<()> {
 
     std::fs::write(&access, grants(&probe, ""))?;
     wait_for(&lines, &mut heard, "revoked user")?;
+    writeln!(stdin, "shape")?;
+    wait_for(&lines, &mut heard, "shaped")
+        .context("a request on the seat of the revoked cursor ended the compositor")?;
     heard.clear();
     writeln!(stdin, "again")?;
     wait_for(&lines, &mut heard, "revoked refused")?;
