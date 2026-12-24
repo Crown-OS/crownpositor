@@ -216,3 +216,38 @@ fn modifiers_changed_in_a_capture_reach_the_focused_window() -> anyhow::Result<(
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a host Wayland display and the input_probe example"]
+fn input_held_at_the_session_lock_does_not_stay_down() -> anyhow::Result<()> {
+    let session = Session::start()?;
+    let mut client = session.client()?;
+    let held = client.after(&[
+        "window 400 300",
+        "move 50 50",
+        "button 272 1",
+        "key 125 1",
+        "key 56 1",
+    ])?;
+    ensure!(has(&held, "pointer button 272 pressed"), "{held:?}");
+    ensure!(has(&held, "key 56 pressed"), "{held:?}");
+
+    let locked = client.after(&["lock-session"])?;
+    ensure!(has(&locked, "session locked"), "{locked:?}");
+    ensure!(
+        has(&locked, "keyboard enter 1 []"),
+        "the lock surface got held keys: {locked:?}"
+    );
+
+    let unlocked = client.after(&["key 56 0", "key 125 0", "button 272 0", "unlock-session"])?;
+    ensure!(
+        has(&unlocked, "keyboard enter 0 []"),
+        "keys are held after the unlock: {unlocked:?}"
+    );
+    let left = client.after(&["move 1 1"])?;
+    ensure!(
+        !left.iter().any(|line| line.starts_with("pointer motion")),
+        "the button still grabs the pointer: {left:?}"
+    );
+    Ok(())
+}
