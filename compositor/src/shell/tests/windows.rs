@@ -1,10 +1,11 @@
 //! Windows on a real `Shell`, each backed by a live client.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use anyhow::Context;
 use smithay::{
     output::Output,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
 
@@ -15,6 +16,7 @@ use super::{
 use crate::{
     layout::WorkspaceMode,
     shell::{
+        morph::IconOrigin,
         tile::{Tile, WindowState},
         workspace::Workspace,
     },
@@ -25,6 +27,7 @@ pub(super) struct Desk {
     pub(super) clients: Clients,
     pub(super) fixture: Fixture,
     pub(super) output: Output,
+    pub(super) surfaces: HashMap<WindowId, WlSurface>,
 }
 
 impl Desk {
@@ -35,6 +38,7 @@ impl Desk {
             clients: Clients::new()?,
             fixture,
             output,
+            surfaces: HashMap::new(),
         })
     }
 
@@ -46,7 +50,7 @@ impl Desk {
             floating: false,
             hung: false,
         })?;
-        let id = tile.id();
+        let (id, surface) = (tile.id(), tile.surface().clone());
         let location = self
             .fixture
             .shell
@@ -55,11 +59,19 @@ impl Desk {
         self.fixture.shell.insert_tile(tile, location);
         self.fixture.shell.focus_mapped(id, None);
         self.fixture.shell.refresh();
+        self.surfaces.insert(id, surface);
         Ok(id)
     }
 
     pub(super) fn open_many(&mut self, count: usize) -> anyhow::Result<Vec<WindowId>> {
         (0..count).map(|_| self.open()).collect()
+    }
+
+    pub(super) fn close(&mut self, id: WindowId) -> anyhow::Result<()> {
+        let surface = self.surfaces.remove(&id).context("no such window")?;
+        self.clients.close(&surface)?;
+        self.fixture.shell.refresh();
+        Ok(())
     }
 
     pub(super) fn workspace(&self) -> anyhow::Result<&Workspace> {
@@ -113,6 +125,23 @@ fn a_shortcut_leaves_one_fullscreen_window() -> anyhow::Result<()> {
         .window_under_on(output, Point::<f64, Logical>::from((900.0, 500.0)))
         .map(|(id, _)| id);
     assert_eq!(clicked, Some(windows[1]));
+    Ok(())
+}
+
+#[test]
+fn closing_a_window_does_not_focus_a_minimized_one() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    let windows = desk.open_many(3)?;
+    desk.fixture.shell.focus_window(windows[0]);
+    desk.fixture.shell.focus_window(windows[1]);
+    let area = desk.workspace()?.output_area();
+    desk.fixture
+        .shell
+        .minimize_window(windows[1], IconOrigin::bottom_of(area));
+    desk.fixture.shell.focus_window(windows[2]);
+    desk.close(windows[2])?;
+
+    assert_eq!(desk.workspace()?.focus(), Some(windows[0]));
     Ok(())
 }
 

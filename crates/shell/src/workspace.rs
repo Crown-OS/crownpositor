@@ -310,14 +310,7 @@ impl Workspace {
         self.tiling.forget(id);
         self.focus_stack.retain(|existing| *existing != id);
         if self.focus == Some(id) {
-            self.focus = self.focus_stack.last().copied().or_else(|| {
-                // Nothing in the MRU stack, so fall back to whatever now
-                // occupies the slot the window left.
-                self.tiles
-                    .get(index)
-                    .or_else(|| self.tiles.last())
-                    .map(Tile::id)
-            });
+            self.focus = self.most_recent_unminimized();
             self.dirty.focus = true;
         }
 
@@ -361,6 +354,11 @@ impl Workspace {
         self.focus_stack.iter().rev().copied()
     }
 
+    fn most_recent_unminimized(&self) -> Option<WindowId> {
+        self.recent_windows()
+            .find(|id| self.tile(*id).is_some_and(|tile| !tile.is_minimized()))
+    }
+
     pub fn focus_window(&mut self, id: WindowId) -> bool {
         if !self.contains(id) || self.focus == Some(id) {
             return false;
@@ -388,11 +386,7 @@ impl Workspace {
         };
         tile.minimize(origin);
         if self.focus == Some(id) {
-            self.focus = self.focus_stack.iter().rev().copied().find(|other| {
-                self.tiles
-                    .iter()
-                    .any(|tile| tile.id() == *other && !tile.is_minimized())
-            });
+            self.focus = self.most_recent_unminimized();
             self.dirty.focus = true;
         }
         self.dirty.layout = true;
