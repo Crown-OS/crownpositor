@@ -383,8 +383,16 @@ impl State {
         if let Some(global) = driven.seat.global() {
             self.common.display_handle.remove_global::<State>(global);
         }
+        remove_devices(&mut driven.seat);
         self.queue_redraw();
     }
+}
+
+/// Smithay's `SeatState` keeps every seat it made and has no way to drop one, so a seat that
+/// is over gives up its keyboard: the keymap file and xkb state are nearly all it holds.
+fn remove_devices(seat: &mut Seat<State>) {
+    seat.remove_pointer();
+    seat.remove_keyboard();
 }
 
 fn frame_time(time_ms: u32) -> InputTime {
@@ -427,6 +435,8 @@ const fn seat_key(state: KeyState) -> SeatKey {
 
 #[cfg(test)]
 mod tests {
+    use smithay::input::SeatState;
+
     use super::*;
 
     #[test]
@@ -438,5 +448,21 @@ mod tests {
         assert_eq!(left, Point::from((1920.0, 0.0)));
         let right = clamp(Point::from((9000.0, 9000.0)), bounds);
         assert_eq!(right, Point::from((3199.0, 799.0)));
+    }
+
+    #[test]
+    fn a_released_seat_keeps_no_keymap() -> anyhow::Result<()> {
+        let open_files = || std::fs::read_dir("/proc/self/fd").map(|files| files.count());
+        let mut seats = SeatState::<State>::new();
+        let before = open_files()?;
+        for index in 0..32 {
+            let mut seat = seats.new_seat(format!("agent-{index}"));
+            seat.add_pointer();
+            seat.add_keyboard(XkbConfig::default(), REPEAT_DELAY_MS, REPEAT_RATE)?;
+            remove_devices(&mut seat);
+        }
+        // Other tests of this process open a few files of their own meanwhile.
+        assert!(open_files()? < before + 32);
+        Ok(())
     }
 }
