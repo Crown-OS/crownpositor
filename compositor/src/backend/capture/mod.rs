@@ -340,6 +340,7 @@ fn stop_lost_sources(state: &mut State) {
 }
 
 fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
+    let elapsed = state.common.start_time.elapsed();
     if state
         .capture
         .session_mut(id)
@@ -393,7 +394,7 @@ fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
         }
         if let Some((output, windows)) = callbacks {
             for window in &windows {
-                window.send_frame(&output, now, None, |_, _| Some(output.clone()));
+                window.send_frame(&output, elapsed, None, |_, _| Some(output.clone()));
             }
         }
         outcome
@@ -418,6 +419,7 @@ fn render_copies(state: &mut State) {
         return;
     }
     let now: Duration = state.wayland.clock.now().into();
+    let elapsed = state.common.start_time.elapsed();
     {
         let State {
             capture,
@@ -496,7 +498,7 @@ fn render_copies(state: &mut State) {
                 copy.dirty = false;
                 if let Some((output, windows)) = callbacks {
                     for window in &windows {
-                        window.send_frame(&output, now, None, |_, _| Some(output.clone()));
+                        window.send_frame(&output, elapsed, None, |_, _| Some(output.clone()));
                     }
                 }
             }

@@ -136,3 +136,6 @@ name = "agent_workspace_probe"
 
 [[example]]
 name = "hidden_toplevel_probe"
+
+[[example]]
+name = "window_capture_probe"
