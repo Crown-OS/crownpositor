@@ -56,20 +56,17 @@ pub struct MoveGrab {
     start_data: GrabStartData<State>,
     window: WindowId,
     /// Where the pointer holds the window, relative to its floating rect, so
-    /// the window keeps that point under the cursor on every monitor.
-    grip: Point<f64, Logical>,
+    /// the window keeps that point under the cursor on every monitor. `None`
+    /// until the pointer moves: a press alone leaves the window in its place.
+    grip: Option<Point<f64, Logical>>,
 }
 
 impl MoveGrab {
-    pub fn new(
-        start_data: GrabStartData<State>,
-        window: WindowId,
-        grip: Point<f64, Logical>,
-    ) -> Self {
+    pub fn new(start_data: GrabStartData<State>, window: WindowId) -> Self {
         Self {
             start_data,
             window,
-            grip,
+            grip: None,
         }
     }
 }
@@ -90,9 +87,13 @@ impl PointerGrab<State> for MoveGrab {
         // the dragged client and the ones it crosses.
         handle.motion(state, None, event);
 
-        self.grip = state
-            .shell
-            .drag_floating(self.window, event.location, self.grip);
+        let Some(grip) = self
+            .grip
+            .or_else(|| state.begin_move(self.window, self.start_data.location))
+        else {
+            return;
+        };
+        self.grip = Some(state.shell.drag_floating(self.window, event.location, grip));
 
         // The preview follows the pointer, not the window, so
         // brushing an edge with the cursor is what arms a snap.
@@ -229,28 +230,28 @@ pub struct ResizeGrab {
     window: WindowId,
     edges: ResizeEdge,
     /// The rect when the drag started. Deltas apply to this rather than to the
-    /// running rect, so rounding cannot accumulate over a long drag.
-    initial: Rectangle<i32, Logical>,
+    /// running rect, so rounding cannot accumulate over a long drag. `None`
+    /// until the pointer moves, as for [`MoveGrab`].
+    initial: Option<Rectangle<i32, Logical>>,
 }
 
 impl ResizeGrab {
-    pub fn new(
-        start_data: GrabStartData<State>,
-        window: WindowId,
-        edges: ResizeEdge,
-        initial: Rectangle<i32, Logical>,
-    ) -> Self {
+    pub fn new(start_data: GrabStartData<State>, window: WindowId, edges: ResizeEdge) -> Self {
         Self {
             start_data,
             window,
             edges,
-            initial,
+            initial: None,
         }
     }
 
-    fn resized(&self, location: Point<f64, Logical>) -> Rectangle<i32, Logical> {
+    fn resized(
+        &self,
+        initial: Rectangle<i32, Logical>,
+        location: Point<f64, Logical>,
+    ) -> Rectangle<i32, Logical> {
         let delta = (location - self.start_data.location).to_i32_round::<i32>();
-        let mut rect = self.initial;
+        let mut rect = initial;
 
         // Dragging a left or top edge moves the origin as well as the size, so
         // the opposite edge stays put.
@@ -297,7 +298,14 @@ impl PointerGrab<State> for ResizeGrab {
         // Nothing is focused mid-drag, so no client will set the cursor: the
         // grab holds the resize arrow itself. Idempotent, so every motion can.
         state.show_cursor(resize_cursor(self.edges));
-        let rect = self.resized(event.location);
+        let Some(initial) = self
+            .initial
+            .or_else(|| state.begin_drag(self.window, self.start_data.location))
+        else {
+            return;
+        };
+        self.initial = Some(initial);
+        let rect = self.resized(initial, event.location);
         state.shell.resize_floating(self.window, rect, self.edges);
     }
 
@@ -419,7 +427,7 @@ impl PointerGrab<State> for ResizeGrab {
 }
 
 impl State {
-    /// Starts an interactive move, floating the window first if it was tiled.
+    /// Starts an interactive move. The window floats once the pointer moves.
     pub fn start_move(&mut self, window: &Window, serial: Serial) {
         let Some(id) = self.window_id_of(window) else {
             return;
@@ -428,17 +436,8 @@ impl State {
             return;
         };
 
-        let Some(grip) = self.begin_move(id, start_data.location) else {
-            return;
-        };
-
         if let Some(pointer) = self.wayland.seat.get_pointer() {
-            pointer.set_grab(
-                self,
-                MoveGrab::new(start_data, id, grip),
-                serial,
-                Focus::Clear,
-            );
+            pointer.set_grab(self, MoveGrab::new(start_data, id), serial, Focus::Clear);
         }
     }
 
@@ -450,14 +449,10 @@ impl State {
             return;
         };
 
-        let Some(initial) = self.begin_resize(id, start_data.location) else {
-            return;
-        };
-
         if let Some(pointer) = self.wayland.seat.get_pointer() {
             pointer.set_grab(
                 self,
-                ResizeGrab::new(start_data, id, edges, initial),
+                ResizeGrab::new(start_data, id, edges),
                 serial,
                 Focus::Clear,
             );
@@ -477,16 +472,7 @@ impl State {
         };
         let start_data = frame_grab_start(pointer.current_location());
 
-        let Some(grip) = self.begin_move(id, start_data.location) else {
-            return;
-        };
-
-        pointer.set_grab(
-            self,
-            MoveGrab::new(start_data, id, grip),
-            serial,
-            Focus::Clear,
-        );
+        pointer.set_grab(self, MoveGrab::new(start_data, id), serial, Focus::Clear);
     }
 
     /// Starts a resize the compositor asked for — a drag on a frame's edge.
@@ -498,13 +484,9 @@ impl State {
         };
         let start_data = frame_grab_start(pointer.current_location());
 
-        let Some(initial) = self.begin_resize(id, start_data.location) else {
-            return;
-        };
-
         pointer.set_grab(
             self,
-            ResizeGrab::new(start_data, id, edges, initial),
+            ResizeGrab::new(start_data, id, edges),
             serial,
             Focus::Clear,
         );
@@ -523,15 +505,6 @@ impl State {
         let rect = self.begin_drag(id, pointer)?;
         let origin = self.shell.output_origin_of(id)?;
         Some(pointer - origin.to_f64() - rect.loc.to_f64())
-    }
-
-    /// The same, for a resize: the whole rect is what the deltas apply to.
-    fn begin_resize(
-        &mut self,
-        id: WindowId,
-        grip: Point<f64, Logical>,
-    ) -> Option<Rectangle<i32, Logical>> {
-        self.begin_drag(id, grip)
     }
 
     pub(super) fn begin_drag(
