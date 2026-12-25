@@ -49,6 +49,8 @@ pub enum TransferKind {
     St2084Pq = 5,
     Hlg = 6,
     St428 = 7,
+    /// IEC 61966-2-4, mirrored through the origin for negative signals.
+    Xvycc = 8,
 }
 
 /// What one surface needs to reach the output encoding.
@@ -290,7 +292,8 @@ fn kind_of(transfer: TransferFunction) -> (TransferKind, f32) {
             Tf::Bt1886 => (TransferKind::Power, 2.4),
             Tf::St240 => (TransferKind::St240, 1.0),
             Tf::Srgb | Tf::CompoundPower2_4 => (TransferKind::SrgbPiecewise, 1.0),
-            Tf::ExtSrgb | Tf::Xvycc => (TransferKind::SrgbExtended, 1.0),
+            Tf::ExtSrgb => (TransferKind::SrgbExtended, 1.0),
+            Tf::Xvycc => (TransferKind::Xvycc, 1.0),
             Tf::St2084Pq => (TransferKind::St2084Pq, 1.0),
             Tf::St428 => (TransferKind::St428, 1.0),
             Tf::Hlg => (TransferKind::Hlg, 1000.0),
@@ -400,7 +403,8 @@ mod tests {
             TransferKind::SrgbPiecewise => {
                 TransferFunction::Named(NamedTransferFunction::CompoundPower2_4)
             }
-            TransferKind::SrgbExtended => TransferFunction::Named(NamedTransferFunction::Xvycc),
+            TransferKind::SrgbExtended => TransferFunction::Named(NamedTransferFunction::ExtSrgb),
+            TransferKind::Xvycc => TransferFunction::Named(NamedTransferFunction::Xvycc),
             TransferKind::St240 => TransferFunction::Named(NamedTransferFunction::St240),
             TransferKind::St2084Pq => TransferFunction::Named(NamedTransferFunction::St2084Pq),
             TransferKind::St428 => TransferFunction::Named(NamedTransferFunction::St428),
@@ -553,6 +557,18 @@ mod tests {
         let one = apply(transform, [1.0; 3]);
         assert!((one[0] - 80.0 / 203.0).abs() < 1e-5);
         assert!((f64::from(transform.headroom) - 10_000.0 / 203.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xvycc_and_extended_srgb_each_have_their_own_curve() {
+        for (transfer, expected) in [
+            (NamedTransferFunction::Xvycc, 0.259_589),
+            (NamedTransferFunction::ExtSrgb, 0.214_041),
+        ] {
+            for light in apply(transform(NamedPrimaries::Srgb, transfer), [0.5; 3]) {
+                assert!((light - expected).abs() < 1e-5, "{transfer:?}: {light}");
+            }
+        }
     }
 
     #[test]
