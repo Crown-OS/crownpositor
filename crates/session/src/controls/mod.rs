@@ -3,9 +3,9 @@
 //! Each control runs a system tool (`wpctl`, `brightnessctl`, `playerctl`) on
 //! the async pool and reports the new level through an on-screen display. One
 //! worker applies them in order, so a held key queues steps rather than racing
-//! a dozen tool invocations against each other. Display brightness is the
-//! compositor's own (see `crownpositor_display::brightness`); only its OSD comes through
-//! here.
+//! a dozen tool invocations against each other, and the steps that queue up
+//! behind a slow tool run as one. Display brightness is the compositor's own
+//! (see `crownpositor_display::brightness`); only its OSD comes through here.
 
 mod audio;
 mod brightness;
@@ -105,6 +105,33 @@ enum Request {
     Show(Level),
 }
 
+impl Request {
+    /// Adds the step of `next` to this one, and returns whether it did.
+    ///
+    /// Steps in opposite directions stay apart: a step up also unmutes, and an
+    /// end of the range cuts a step short, so the two do not cancel out.
+    fn absorb(&mut self, next: &Self) -> bool {
+        use Control::{KeyboardBrightness, Volume};
+        match (self, next) {
+            (Self::Apply(Volume(step)), Self::Apply(Volume(more)))
+            | (Self::Apply(KeyboardBrightness(step)), Self::Apply(KeyboardBrightness(more)))
+                if step.0.signum() == more.0.signum() =>
+            {
+                step.0 = step.0.saturating_add(more.0).clamp(-100, 100);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Joins neighbouring steps of one control. Every other request keeps its
+/// place between them.
+fn merge_steps(mut requests: Vec<Request>) -> Vec<Request> {
+    requests.dedup_by(|next, previous| previous.absorb(next));
+    requests
+}
+
 /// The compositor's handle on the control worker.
 pub struct Controls {
     requests: UnboundedSender<Request>,
@@ -136,16 +163,22 @@ impl Controls {
 
 async fn work(mut queue: UnboundedReceiver<Request>) {
     let mut osd = Osd::default();
-    while let Some(request) = queue.recv().await {
-        let level = match request {
-            Request::Apply(control) => tokio::task::spawn_blocking(move || control.apply())
-                .await
-                .ok()
-                .flatten(),
-            Request::Show(level) => Some(level),
-        };
-        if let Some(level) = level {
-            osd.show(level).await;
+    loop {
+        let mut waiting = Vec::new();
+        if queue.recv_many(&mut waiting, usize::MAX).await == 0 {
+            return;
+        }
+        for request in merge_steps(waiting) {
+            let level = match request {
+                Request::Apply(control) => tokio::task::spawn_blocking(move || control.apply())
+                    .await
+                    .ok()
+                    .flatten(),
+                Request::Show(level) => Some(level),
+            };
+            if let Some(level) = level {
+                osd.show(level).await;
+            }
         }
     }
 }
@@ -153,6 +186,17 @@ async fn work(mut queue: UnboundedReceiver<Request>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn merged(controls: &[Control]) -> Vec<Control> {
+        let requests = controls.iter().copied().map(Request::Apply).collect();
+        merge_steps(requests)
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::Apply(control) => Some(control),
+                Request::Show(_) => None,
+            })
+            .collect()
+    }
 
     #[test]
     fn steps_read_with_or_without_a_percent_sign() {
@@ -183,6 +227,49 @@ mod tests {
             Ok(Control::Media(MediaCommand::PlayPause))
         );
         assert!(Control::parse("mic", "+5").is_err());
+    }
+
+    #[test]
+    fn waiting_steps_of_one_control_become_one() {
+        let up = Control::Volume(Step(5));
+        assert_eq!(merged(&[up]), [up]);
+        assert_eq!(merged(&[up, up, up]), [Control::Volume(Step(15))]);
+
+        let keyboard = Control::KeyboardBrightness(Step(-5));
+        assert_eq!(
+            merged(&[up, up, keyboard, keyboard]),
+            [
+                Control::Volume(Step(10)),
+                Control::KeyboardBrightness(Step(-10))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mute_between_two_steps_keeps_its_place() {
+        let up = Control::Volume(Step(5));
+        assert_eq!(
+            merged(&[up, up, Control::ToggleMute, Control::ToggleMute, up]),
+            [
+                Control::Volume(Step(10)),
+                Control::ToggleMute,
+                Control::ToggleMute,
+                up
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_up_and_a_step_down_do_not_cancel_out() {
+        let (up, down) = (Control::Volume(Step(5)), Control::Volume(Step(-5)));
+        assert_eq!(merged(&[up, down, down]), [up, Control::Volume(Step(-10))]);
+    }
+
+    #[test]
+    fn a_merged_step_stays_within_the_full_range() {
+        let volume = |step| Control::Volume(Step(step));
+        assert_eq!(merged(&[volume(60); 4]), [volume(100)]);
+        assert_eq!(merged(&[volume(-60); 4]), [volume(-100)]);
     }
 
     #[test]
