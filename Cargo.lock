@@ -459,6 +459,7 @@ dependencies = [
  "ron",
  "serde",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
