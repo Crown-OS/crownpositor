@@ -223,12 +223,10 @@ impl Luminances {
         f64::from(self.min_scaled) / MIN_LUMINANCE_SCALE
     }
 
-    /// Whether this range could describe a real display.
+    /// Whether the protocol allows this range. The reference white may be
+    /// above the maximum: such content never gets as bright as it.
     pub fn is_valid(&self) -> bool {
-        self.min() < f64::from(self.max)
-            && self.reference > 0
-            && self.reference <= self.max
-            && f64::from(self.reference) > self.min()
+        f64::from(self.max) > self.min() && f64::from(self.reference) > self.min()
     }
 }
 
@@ -429,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn a_luminance_range_must_be_ordered_and_contain_its_reference() {
+    fn a_maximum_and_a_reference_must_each_be_above_the_minimum() {
         assert!(
             Luminances {
                 min_scaled: 2_000,
@@ -447,7 +445,7 @@ mod tests {
             .is_valid()
         );
         assert!(
-            !Luminances {
+            Luminances {
                 min_scaled: 2_000,
                 max: 80,
                 reference: 100
@@ -459,6 +457,14 @@ mod tests {
                 min_scaled: 2_000,
                 max: 80,
                 reference: 0
+            }
+            .is_valid()
+        );
+        assert!(
+            !Luminances {
+                min_scaled: 800_000,
+                max: 100,
+                reference: 80
             }
             .is_valid()
         );

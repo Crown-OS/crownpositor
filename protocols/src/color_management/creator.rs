@@ -97,9 +97,9 @@ pub fn validate(params: &Params) -> Result<(), ParamsError> {
         let mastering = Luminances {
             min_scaled,
             max,
-            // The mastering range has no reference of its own; borrowing the
-            // description's keeps the ordering check meaningful.
-            reference: luminances.reference.min(max).max(1),
+            // The mastering range has no reference of its own, so only its
+            // maximum is checked against the minimum.
+            reference: max,
         };
         if !mastering.is_valid() {
             return Err(ParamsError::InvalidLuminance);
@@ -372,6 +372,29 @@ mod tests {
             max: 80,
             reference: 80,
         });
+        assert_eq!(validate(&params), Err(ParamsError::InvalidLuminance));
+    }
+
+    #[test]
+    fn a_reference_white_above_the_maximum_is_allowed() {
+        let mut params = complete();
+        params.luminances = Some(Luminances {
+            min_scaled: 2_000,
+            max: 80,
+            reference: 203,
+        });
+        assert_eq!(validate(&params), Ok(()));
+    }
+
+    #[test]
+    fn a_mastering_range_only_needs_a_maximum_above_its_minimum() {
+        let mut params = complete();
+        assert_eq!(params.resolved_luminances().reference, 80);
+
+        params.mastering_luminance = Some((1_000_000, 1_000));
+        assert_eq!(validate(&params), Ok(()));
+
+        params.mastering_luminance = Some((1_000_000, 100));
         assert_eq!(validate(&params), Err(ParamsError::InvalidLuminance));
     }
 
