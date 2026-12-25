@@ -1,9 +1,10 @@
 //! The one task that talks to brightness hardware.
 //!
-//! Jobs run one at a time, in the order they came, so DDC/CI calls never
-//! overlap on a bus. While one runs, newer writes for the same output replace
-//! the one still waiting: a slider dragged across its whole range costs one
-//! write per round trip, not one per sample.
+//! Jobs run one at a time, so DDC/CI calls never overlap on a bus. A write is
+//! a change the user waits to see, so it runs before the reads and probes that
+//! still wait; those run in the order they came. While a job runs, newer writes
+//! for the same output replace the one still waiting: a slider dragged across
+//! its whole range costs one write per round trip, not one per sample.
 
 use std::{collections::VecDeque, future::Future};
 
@@ -83,8 +84,13 @@ impl JobQueue {
         self.waiting.push_back(job);
     }
 
+    /// Takes the first write, else the job that has waited longest.
     pub fn next(&mut self) -> Option<Job> {
-        self.waiting.pop_front()
+        let write = self
+            .waiting
+            .iter()
+            .position(|job| matches!(job, Job::Write { .. }));
+        self.waiting.remove(write.unwrap_or(0))
     }
 }
 
