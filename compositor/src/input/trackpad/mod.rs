@@ -1,10 +1,7 @@
 //! Touchpad gestures, routed to whatever they drive.
 //!
-//! A four-finger horizontal swipe is *interactive*: it steers the workspace
-//! viewport while the fingers move, and letting go retargets the viewport's
-//! spring onto a whole page. Because the model commits the moment the fingers
-//! lift, the rest of the compositor sees an ordinary workspace change while the
-//! rendering catches up.
+//! Three fingers move the workspace or overview. A short, directional
+//! movement previews the drag without committing to a direction.
 //!
 //! Every other swipe waits for the release and resolves to an
 //! [`Action`](crate::input::shortcuts::action::Action), down the same dispatch
@@ -18,6 +15,7 @@
 //! decides what the motion means.
 
 pub use crownpositor_input::gestures;
+pub(crate) mod swipe;
 
 use std::time::Duration;
 
@@ -40,23 +38,8 @@ use smithay::{
     utils::SERIAL_COUNTER,
 };
 
-use crate::{
-    input::trackpad::gestures::{Axis, Fingers},
-    state::{State, interactions::SwitchMethod},
-};
-
-/// The finger count that drives the workspace viewport directly.
-const SWITCH_FINGERS: Fingers = Fingers::Three;
-
-/// Unaccelerated units of finger travel that slide the viewport one workspace:
-/// roughly five centimetres, at libinput's 1000 dpi normalization. Fixed, so a
-/// page costs the same swipe on every monitor.
-const SWIPE_DISTANCE: f64 = 500.0;
-
-/// Finger travel that carries the overview all the way open. Shorter than a
-/// workspace page: this is a lift, not a scroll, and the hand should not have
-/// to cross the whole touchpad to finish it.
-const OVERVIEW_DISTANCE: f64 = 320.0;
+use crate::state::{State, interactions::SwitchMethod};
+use swipe::{OVERVIEW_DISTANCE, SWIPE_DISTANCE};
 
 /// A swipe's motion without the pointer acceleration curve.
 ///
@@ -89,38 +72,18 @@ impl State {
     where
         I::GestureSwipeUpdateEvent: LinearSwipe<I>,
     {
-        let Some(update) = self
-            .input
-            .gesture
-            .update(event.linear_delta(), timestamp::<I>(&event))
-        else {
-            return;
-        };
-
-        if update.fingers != SWITCH_FINGERS {
-            return;
-        }
-
-        if update.axis == Axis::Vertical {
-            // Up opens. `delta` grows downward, so the sign flips on the way in
-            // and the overview rises out of the bottom of the screen with the
-            // fingers.
-            self.drive_overview(-update.delta / OVERVIEW_DISTANCE);
+        if swipe::update(
+            &mut self.shell,
+            &mut self.input.gesture,
+            event.linear_delta(),
+            timestamp::<I>(&event),
+        ) {
             self.queue_redraw();
-            return;
         }
-
-        // The axis only locks partway in, so the first update to reach here is
-        // where the viewport starts following the fingers.
-        if !self.shell.is_swiping_workspaces() {
-            self.shell.begin_workspace_swipe();
-        }
-        self.shell
-            .update_workspace_swipe(update.delta / SWIPE_DISTANCE);
-        self.queue_redraw();
     }
 
     pub(super) fn on_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
+        let preview = self.input.gesture.preview();
         let Some(release) = self
             .input
             .gesture
@@ -128,6 +91,12 @@ impl State {
         else {
             return;
         };
+
+        if let Some(preview) = preview {
+            swipe::cancel_preview(&mut self.shell, preview.axis);
+            self.queue_redraw();
+            return;
+        }
 
         if self.release_overview(release.cancelled, -release.velocity / OVERVIEW_DISTANCE) {
             self.shell.refresh();

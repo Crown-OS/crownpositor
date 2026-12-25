@@ -502,3 +502,98 @@ fn moving_a_shared_workspace_keeps_every_monitor_in_step() -> anyhow::Result<()>
     assert_eq!(desk.shape()?, [(2, 1), (2, 1), (2, 1), (1, 0)]);
     Ok(())
 }
+
+#[test]
+fn previewing_across_monitors_cannot_switch_or_create_a_workspace() -> anyhow::Result<()> {
+    use crate::input::trackpad::{gestures::GestureState, swipe};
+    use std::time::Duration;
+
+    let mut desk = desk(WorkspaceScope::Shared)?;
+    let focused = desk.focused()?;
+    desk.fixture.shell.ensure_workspace(focused, 1);
+    let before = desk.shape()?;
+    let mut gesture = GestureState::new();
+    gesture.begin(3, Duration::ZERO);
+    let shell = &mut desk.fixture.shell;
+    assert!(swipe::update(
+        shell,
+        &mut gesture,
+        (-5.0, 0.0),
+        Duration::from_millis(1)
+    ));
+    for monitor in shell.shown_monitors() {
+        assert!(monitor.is_swiping());
+        assert_eq!(monitor.visible_workspaces().count(), 2);
+        assert_eq!(monitor.active_index(), 0);
+    }
+    let preview = gesture.preview().context("missing preview")?;
+    let release = gesture
+        .end(false, Duration::from_millis(2))
+        .context("missing release")?;
+    assert_eq!(release.velocity, 0.0);
+    swipe::cancel_preview(shell, preview.axis);
+    assert!(shell.shown_monitors().all(|monitor| !monitor.is_swiping()));
+    assert_eq!(desk.shape()?, before);
+    Ok(())
+}
+
+#[test]
+fn a_direction_change_cancels_the_preview_before_locking() -> anyhow::Result<()> {
+    use crate::input::trackpad::{gestures::GestureState, swipe};
+    use std::time::Duration;
+
+    let mut desk = desk(WorkspaceScope::Shared)?;
+    let mut gesture = GestureState::new();
+    gesture.begin(3, Duration::ZERO);
+    let shell = &mut desk.fixture.shell;
+    assert!(swipe::update(
+        shell,
+        &mut gesture,
+        (0.0, -6.0),
+        Duration::from_millis(8)
+    ));
+    for monitor in shell.shown_monitors() {
+        let overview = monitor.spacecontrol().overview();
+        assert!(overview.progress() > 0.0);
+        assert!(!overview.is_open());
+    }
+    assert!(swipe::update(
+        shell,
+        &mut gesture,
+        (-20.0, 0.0),
+        Duration::from_millis(16)
+    ));
+    assert!(gesture.preview().is_none());
+    for monitor in shell.shown_monitors() {
+        assert!(!monitor.spacecontrol().is_dragging());
+        assert!(monitor.is_swiping());
+    }
+    shell.cancel_workspace_swipe();
+    assert!(!shell.any_overview_open());
+    assert_eq!(desk.shape()?, [(1, 0); 4]);
+    Ok(())
+}
+
+#[test]
+fn linked_monitors_carry_the_same_speed_after_release() -> anyhow::Result<()> {
+    let mut desk = desk(WorkspaceScope::Shared)?;
+    let focused = desk.focused()?;
+    let shell = &mut desk.fixture.shell;
+    shell.ensure_workspace(focused, 1);
+    shell.begin_workspace_swipe();
+    shell.update_workspace_swipe(-0.3);
+    assert!(shell.end_workspace_swipe(-1.5));
+    for monitor in shell.monitors_mut() {
+        monitor.switch_mut().step(1.0 / 144.0);
+    }
+    let leader = shell
+        .focused_monitor()
+        .context("missing leader")?
+        .switch()
+        .position();
+    for monitor in shell.shown_monitors() {
+        assert_eq!(monitor.switch().position(), leader);
+        assert_eq!(monitor.active_index(), 1);
+    }
+    Ok(())
+}

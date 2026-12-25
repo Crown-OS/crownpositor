@@ -383,35 +383,25 @@ impl State {
         self.input.app_keybinds.cancel_modifier_chord();
         self.input.modifier_tap.spoil();
 
-        if self.scroll_as_pinch(axis_amount::<I>(&event, Axis::Vertical), event.time()) {
-            return;
-        }
-
-        // Over the overview's bar of workspace previews, a wheel or a touchpad
-        // scrolls the bar instead of reaching a client.
-        let scrolled =
-            axis_amount::<I>(&event, Axis::Horizontal) + axis_amount::<I>(&event, Axis::Vertical);
-        let notched = event.source() == AxisSource::Wheel;
-        if scrolled != 0.0
-            && self.overview_scroll_bar(pointer.current_location(), scrolled, notched)
-        {
-            return;
-        }
-
         let source = event.source();
         let mut frame = AxisFrame::new(event.time()).source(source);
-
         for axis in [Axis::Horizontal, Axis::Vertical] {
-            let amount = axis_amount::<I>(&event, axis);
+            frame = scroll_axis(frame, axis, event.amount(axis), event.amount_v120(axis));
+        }
+        let (horizontal, vertical) = frame.axis;
+        if self.scroll_as_pinch(vertical, event.time()) {
+            return;
+        }
 
-            if amount != 0.0 {
-                frame = frame.value(axis, amount);
-                if let Some(v120) = event.amount_v120(axis) {
-                    frame = frame.v120(axis, v120 as i32);
-                }
-            } else if source == AxisSource::Finger {
-                frame = frame.stop(axis);
-            }
+        let scrolled = horizontal + vertical;
+        if scrolled != 0.0
+            && self.overview_scroll_bar(
+                pointer.current_location(),
+                scrolled,
+                source == AxisSource::Wheel,
+            )
+        {
+            return;
         }
 
         pointer.axis(self, frame);
@@ -539,15 +529,49 @@ impl State {
     }
 }
 
-fn axis_amount<I: InputBackend>(event: &I::PointerAxisEvent, axis: Axis) -> f64 {
-    event
-        .amount(axis)
-        .unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)
+fn scroll_axis(frame: AxisFrame, axis: Axis, amount: Option<f64>, v120: Option<f64>) -> AxisFrame {
+    // An absent axis has no update. Only an explicit zero ends finger motion.
+    let Some(value) = amount.or_else(|| v120.map(|steps| steps * 15.0 / 120.0)) else {
+        return frame;
+    };
+    if value == 0.0 {
+        return if frame.source == Some(AxisSource::Finger) {
+            frame.stop(axis)
+        } else {
+            frame
+        };
+    }
+    let frame = frame.value(axis, value);
+    match v120 {
+        Some(steps) => frame.v120(axis, steps as i32),
+        None => frame,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_scroll_axis_does_not_stop_the_gesture() {
+        let frame = AxisFrame::new(InputTime::from_micros(0)).source(AxisSource::Finger);
+        let frame = scroll_axis(frame, Axis::Horizontal, None, None);
+        let frame = scroll_axis(frame, Axis::Vertical, Some(0.25), None);
+        assert_eq!(frame.axis, (0.0, 0.25));
+        assert_eq!(frame.stop, (false, false));
+        let frame = scroll_axis(frame, Axis::Horizontal, Some(0.0), None);
+        assert_eq!(frame.stop, (true, false));
+    }
+
+    #[test]
+    fn wheel_steps_still_supply_pixels_and_discrete_motion() {
+        let frame = AxisFrame::new(InputTime::from_micros(0)).source(AxisSource::Wheel);
+        let frame = scroll_axis(frame, Axis::Horizontal, None, Some(-60.0));
+        let frame = scroll_axis(frame, Axis::Vertical, Some(0.0), None);
+        assert_eq!(frame.axis, (-7.5, 0.0));
+        assert_eq!(frame.v120, Some((-60, 0)));
+        assert_eq!(frame.stop, (false, false));
+    }
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())

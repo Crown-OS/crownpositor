@@ -61,7 +61,7 @@ impl Shell {
         };
         for follower in self.followers_of(leader) {
             if let Some(monitor) = self.monitor_by_id_mut(follower) {
-                monitor.activate(landed);
+                monitor.follow_switch_release(landed, velocity);
             }
         }
         // A monitor that is no longer linked to the leader has nothing to follow.

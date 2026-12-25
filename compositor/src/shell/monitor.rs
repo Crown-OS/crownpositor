@@ -671,6 +671,12 @@ impl Monitor {
         self.commit(target)
     }
 
+    pub(super) fn follow_switch_release(&mut self, index: usize, velocity: f64) {
+        let target = index.min(self.workspaces.len().saturating_sub(1));
+        self.switch.release_to(target, velocity);
+        self.commit(target);
+    }
+
     pub(super) fn cancel_switch_gesture(&mut self) {
         self.switch.cancel(self.active);
     }

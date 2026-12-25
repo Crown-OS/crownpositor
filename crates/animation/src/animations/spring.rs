@@ -12,12 +12,8 @@
 //! when a value slides across a distance and needs to look unhurried;
 //! [`SpringProfile::GESTURE`] catches a value the user was dragging.
 //!
-//! A live gesture runs the spring under [`SpringProfile::TRACK`] with the
-//! fingers driving the target, so the value is spring-smoothed while it is
-//! held. Release is then just a retarget: [`Spring::set_target`] leaves the
-//! velocity alone, so whatever speed was on screen carries straight into the
-//! settle. [`Spring::set_target_with_velocity`] remains for callers that need
-//! to inject a measured speed instead.
+//! Direct drags use [`Spring::hold`]. On release, [`Spring::carry_velocity`]
+//! transfers the finger speed to the settling animation.
 
 use std::time::Instant;
 
@@ -133,6 +129,16 @@ impl Spring {
         self.position = position;
         self.target = position;
         self.velocity = 0.0;
+    }
+
+    /// Carry motion toward the selected target. Limit speed to the critical
+    /// damping envelope so a fast flick cannot overshoot a nearby target.
+    pub fn carry_velocity(&mut self, velocity: f64) {
+        let distance = self.target - self.position;
+        // The integrator applies damping before moving on the first substep.
+        let frequency = self.profile.stiffness.sqrt();
+        let limit = frequency * distance / (1.0 - frequency * SUBSTEP);
+        self.velocity = (velocity as f32).clamp(limit.min(0.0), limit.max(0.0));
     }
 
     /// Retarget while injecting a starting velocity — useful when the caller

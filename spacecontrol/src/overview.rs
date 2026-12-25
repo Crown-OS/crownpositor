@@ -6,13 +6,8 @@
 //! climbed — is read off that number, so they cannot drift out of step with
 //! each other.
 //!
-//! Three fingers going up drive the spring's *target* through the stiff
-//! [`SpringProfile::TRACK`], which makes the overview a smoothed copy of the
-//! hand rather than a raw one. Letting go is only a retarget, so the speed
-//! already on screen carries into the settle and there is no seam between
-//! following the fingers and arriving. The same object is therefore both the
-//! animation and the gesture; there is no second code path for "animate open"
-//! that could look different from swiping open.
+//! During a three-finger swipe the overview follows the fingers directly.
+//! On release the spring carries it to the selected end.
 
 use crate::animations::{
     rubber_band::RubberBand,
@@ -79,12 +74,7 @@ impl Overview {
     pub fn set_profile(&mut self, profile: Option<SpringProfile>) {
         self.profile = profile;
         match profile {
-            // Mid-drag the spring is on TRACK; the new profile takes over on
-            // release.
-            Some(profile) if self.drag.is_none() => self.progress.set_profile(profile),
-            Some(_) => {}
-            // Turning animations off mid-flight lands the overview now rather
-            // than leaving it stranded half open.
+            Some(profile) => self.progress.set_profile(profile),
             None => self.progress.snap_to_target(),
         }
     }
@@ -158,11 +148,7 @@ impl Overview {
     }
 
     pub fn begin_gesture(&mut self) {
-        if self.profile.is_some() {
-            self.progress.set_profile(SpringProfile::TRACK);
-            // Whatever the spring was flying towards, the fingers own it now.
-            self.progress.set_target(self.progress.position);
-        }
+        self.progress.hold(self.progress.position);
         self.drag = Some(self.progress());
     }
 
@@ -175,29 +161,22 @@ impl Overview {
             return;
         };
         let pinned = BAND.clamp(origin + travelled, 0.0, 1.0) as f32;
-        match self.profile {
-            Some(_) => self.progress.set_target(pinned),
-            None => self.progress.hold(pinned),
-        }
+        self.progress.hold(pinned);
     }
 
     /// Lets go. `velocity` is the fingers' speed in the same units per second,
     /// positive upward. Returns whether the overview is now headed open, which
     /// the caller should treat as the state immediately.
-    ///
-    /// The velocity only picks the end. The spring is retargeted, not
-    /// restarted, so it keeps the speed it already had on screen.
     pub fn end_gesture(&mut self, velocity: f64) -> bool {
         let Some(_) = self.drag.take() else {
             return self.open;
         };
 
-        // Project from where the fingers pinned it, not from the smoothed
-        // position still catching up.
         let pinned = f64::from(self.progress.target);
         let open = pinned + velocity * PROJECTION >= 0.5;
 
         self.animate_to(open);
+        self.progress.carry_velocity(velocity);
         open
     }
 
@@ -262,7 +241,6 @@ mod tests {
         panic!("the overview never came to rest");
     }
 
-    /// Steps while the fingers hold still, so the tracking spring catches up.
     fn follow(overview: &mut Overview, frames: usize) {
         for _ in 0..frames {
             overview.step(1.0 / 60.0);
@@ -329,14 +307,15 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_smooths_the_fingers_rather_than_copying_them() {
+    fn the_overview_tracks_small_updates_before_the_next_frame() {
         let mut overview = Overview::new();
         overview.begin_gesture();
-        overview.update_gesture(0.5);
-
-        overview.step(1.0 / 60.0);
-        let progress = overview.progress();
-        assert!(progress > 0.0 && progress < 0.5, "{progress}");
+        overview.update_gesture(0.02);
+        assert!((overview.progress() - 0.02).abs() < 1e-6);
+        assert!(!overview.is_open());
+        overview.cancel_gesture();
+        settle(&mut overview);
+        assert_eq!(overview.progress(), 0.0);
     }
 
     #[test]
@@ -443,8 +422,8 @@ mod tests {
         let (mut travelled, mut during) = (0.0, 0.0);
         for _ in 0..24 {
             travelled += 1.2 * f64::from(dt);
-            overview.update_gesture(travelled);
             let before = overview.progress();
+            overview.update_gesture(travelled);
             overview.step(dt);
             during = (overview.progress() - before) / f64::from(dt);
         }
