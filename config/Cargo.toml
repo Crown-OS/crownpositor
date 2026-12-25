@@ -11,3 +11,4 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 ron = "0.12"
+tracing-subscriber = { workspace = true }
