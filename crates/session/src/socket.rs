@@ -33,6 +33,8 @@ use smithay::reexports::rustix::{
 
 const TMP: &str = "/tmp";
 const SOCKET_DIR: &str = "/tmp/.X11-unix";
+/// Everybody may add a socket, and only its owner may remove it.
+const SOCKET_DIR_MODE: Mode = Mode::from_raw_mode(0o1777);
 /// Xorg gives up after this many, and so do we.
 const ATTEMPTS: u32 = 50;
 
@@ -72,7 +74,7 @@ impl Sockets {
     /// `start` is a parameter so the tests can take a slot no real X server
     /// would be given.
     fn bind_from(start: u32) -> Result<Self, SocketError> {
-        ensure_socket_dir()?;
+        ensure_socket_dir(Path::new(SOCKET_DIR))?;
 
         for number in start..start + ATTEMPTS {
             let Some(lock) = take_lock(number) else {
@@ -113,18 +115,27 @@ impl Drop for Unlink {
     }
 }
 
-fn ensure_socket_dir() -> Result<(), SocketError> {
-    match rustix::fs::mkdir(SOCKET_DIR, Mode::from(0o1777)) {
-        Ok(()) => Ok(()),
-        Err(Errno::EXIST) => check_socket_dir(),
+fn ensure_socket_dir(directory: &Path) -> Result<(), SocketError> {
+    match rustix::fs::mkdir(directory, SOCKET_DIR_MODE) {
+        Ok(()) => set_socket_dir_mode(directory).map_err(SocketError::Directory),
+        Err(Errno::EXIST) => check_socket_dir(directory),
         Err(err) => Err(SocketError::Directory(err)),
     }
 }
 
+/// `mkdir` applies the umask, which takes the write access of other users away,
+/// and the umask is not ours to change: other threads create files too. Opening
+/// the directory first keeps `chmod` from following a symlink put in its place.
+fn set_socket_dir_mode(directory: &Path) -> Result<(), Errno> {
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = rustix::fs::open(directory, flags, Mode::empty())?;
+    rustix::fs::fchmod(directory, SOCKET_DIR_MODE)
+}
+
 /// A directory somebody else owns, or that anyone may delete out of, is one
 /// where our socket can be swapped for theirs.
-fn check_socket_dir() -> Result<(), SocketError> {
-    let socket_dir = rustix::fs::lstat(SOCKET_DIR).map_err(SocketError::Directory)?;
+fn check_socket_dir(directory: &Path) -> Result<(), SocketError> {
+    let socket_dir = rustix::fs::lstat(directory).map_err(SocketError::Directory)?;
     let tmp = rustix::fs::lstat(TMP).map_err(SocketError::Directory)?;
 
     let owned = socket_dir.st_uid == tmp.st_uid || socket_dir.st_uid == getuid().as_raw();
@@ -213,6 +224,8 @@ fn lock_contents(pid: i32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
     use super::*;
 
     /// Far above anything a real X server would take, and spaced by more than
@@ -233,6 +246,35 @@ mod tests {
     fn paths_follow_the_x11_convention() {
         assert_eq!(lock_path(3), Path::new("/tmp/.X3-lock"));
         assert_eq!(socket_path(3), Path::new("/tmp/.X11-unix/X3"));
+    }
+
+    fn mode_of(directory: &Path) -> std::io::Result<u32> {
+        Ok(std::fs::metadata(directory)?.permissions().mode() & 0o7777)
+    }
+
+    #[test]
+    fn a_socket_directory_we_make_is_accepted_by_the_next_start() -> anyhow::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let directory = scratch.path().join(".X11-unix");
+
+        ensure_socket_dir(&directory)?;
+        assert_eq!(mode_of(&directory)?, 0o1777);
+
+        ensure_socket_dir(&directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_unsafe_socket_directory_is_refused_and_not_changed() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        std::fs::set_permissions(directory.path(), Permissions::from_mode(0o1755))?;
+
+        assert!(matches!(
+            ensure_socket_dir(directory.path()),
+            Err(SocketError::Permissions)
+        ));
+        assert_eq!(mode_of(directory.path())?, 0o1755);
+        Ok(())
     }
 
     #[test]
