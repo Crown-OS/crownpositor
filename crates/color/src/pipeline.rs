@@ -677,6 +677,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_white_above_the_maximum_darkens_the_content() {
+        let transform = described(DescriptionKind::Parametric(ParametricDescription {
+            primaries: PrimariesSpec::Named(NamedPrimaries::Srgb),
+            transfer: TransferFunction::Named(NamedTransferFunction::Gamma22),
+            luminances: Luminances {
+                min_scaled: 2_000,
+                max: 80,
+                reference: 203,
+            },
+            target_primaries: named::SRGB,
+            target_luminance: (2_000, 80),
+            max_cll: None,
+            max_fall: None,
+        }));
+        assert!(!transform.is_passthrough(&OutputEncoding::sdr()));
+
+        let brightest = 80.0 / 203.0;
+        assert!((f64::from(transform.headroom) - brightest).abs() < 1e-6);
+        for channel in output_signal(transform, [1.0; 3]) {
+            assert!(
+                (channel - encode(brightest)).abs() < 1e-5,
+                "full signal came out at {channel}"
+            );
+        }
+    }
+
+    #[test]
     fn degenerate_primaries_fall_back_to_leaving_colours_alone() {
         let degenerate = Primaries {
             red: math::Chromaticity::new(0.3, 0.3),
