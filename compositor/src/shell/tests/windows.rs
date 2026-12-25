@@ -185,6 +185,34 @@ fn a_carried_window_is_the_one_dropped_when_another_closes() -> anyhow::Result<(
 }
 
 #[test]
+fn focusing_the_focused_window_again_puts_it_on_top() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    let focused = desk.open()?;
+    let above = desk.clients.open(Opening {
+        size: (400, 300),
+        min: (0, 0),
+        max: (0, 0),
+        floating: false,
+        hung: false,
+    })?;
+    let above_id = above.id();
+    let location = desk.fixture.shell.default_location().context("workspace")?;
+    desk.fixture.shell.insert_tile(above, location);
+    desk.fixture.shell.focus_mapped(above_id, Some(false));
+    let top = |desk: &Desk| anyhow::Ok(desk.workspace()?.stacking_order().next().map(Tile::id));
+    assert_eq!(desk.workspace()?.focus(), Some(focused));
+    assert_eq!(top(&desk)?, Some(above_id));
+
+    let changed = desk.fixture.shell.focus_window(focused);
+    assert!(!changed, "the focus was already there");
+    assert_eq!(top(&desk)?, Some(focused));
+    Ok(())
+}
+
+#[test]
 fn a_press_in_the_overview_picks_the_pressed_window_when_another_closes() -> anyhow::Result<()> {
     let mut desk = Desk::new()?;
     let windows = desk.open_many(3)?;

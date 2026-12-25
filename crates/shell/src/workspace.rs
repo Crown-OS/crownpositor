@@ -360,6 +360,16 @@ impl Workspace {
     }
 
     pub fn focus_window(&mut self, id: WindowId) -> bool {
+        // Floating windows raise within their subsequence when focused, and
+        // again when they have the focus: a window that opened without it may
+        // be above them.
+        if self.tile(id).is_some_and(Tile::floats)
+            && let Some(index) = self.tiles.iter().position(|tile| tile.id() == id)
+        {
+            let tile = self.tiles.remove(index);
+            self.tiles.push(tile);
+        }
+
         if !self.contains(id) || self.focus == Some(id) {
             return false;
         }
@@ -367,14 +377,6 @@ impl Workspace {
         self.focus_stack.retain(|existing| *existing != id);
         self.focus_stack.push(id);
         self.dirty.focus = true;
-
-        // Floating windows raise within their subsequence when focused.
-        if self.tile(id).is_some_and(Tile::floats)
-            && let Some(index) = self.tiles.iter().position(|tile| tile.id() == id)
-        {
-            let tile = self.tiles.remove(index);
-            self.tiles.push(tile);
-        }
         true
     }
 
