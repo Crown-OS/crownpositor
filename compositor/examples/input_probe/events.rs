@@ -154,12 +154,26 @@ on_event!(XdgToplevel, usize, |probe,
                                event,
                                index,
                                _handle| {
-    if let xdg_toplevel::Event::Configure { width, height, .. } = event
-        && width > 0
-        && height > 0
-        && let Some(mapped) = probe.surfaces.get_mut(*index)
+    if let xdg_toplevel::Event::Configure {
+        width,
+        height,
+        states,
+    } = event
     {
-        mapped.size = (width, height);
+        let maximized = states
+            .as_chunks()
+            .0
+            .iter()
+            .any(|state| u32::from_ne_bytes(*state) == xdg_toplevel::State::Maximized as u32);
+        say(&format!(
+            "configure {index} {width}x{height} maximized={maximized}"
+        ));
+        if width > 0
+            && height > 0
+            && let Some(mapped) = probe.surfaces.get_mut(*index)
+        {
+            mapped.size = (width, height);
+        }
     }
 });
 

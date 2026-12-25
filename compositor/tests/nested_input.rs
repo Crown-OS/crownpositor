@@ -320,3 +320,30 @@ fn a_menu_closes_on_a_press_outside_of_its_client() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a host Wayland display and the input_probe example"]
+fn a_maximized_window_is_restored_by_a_drag_and_not_by_a_press() -> anyhow::Result<()> {
+    let session = Session::start()?;
+    let mut client = session.client()?;
+    let maximized = client.after(&["window 400 300", "key 125 1", "key 50 1", "key 50 0"])?;
+    ensure!(
+        maximized
+            .iter()
+            .any(|line| line.ends_with("maximized=true")),
+        "Super+M did not maximize the window: {maximized:?}"
+    );
+
+    let press = ["key 125 0", "move 50 50", "button 272 1", "drag 0"];
+    let pressed = client.after(&press)?;
+    ensure!(
+        !pressed.iter().any(|line| line.ends_with("maximized=false")),
+        "a press restored the window: {pressed:?}"
+    );
+    let dragged = client.after(&["push 30 0", "button 272 0"])?;
+    ensure!(
+        has(&dragged, "configure 0 400x300 maximized=false"),
+        "the drag did not restore the window: {dragged:?}"
+    );
+    Ok(())
+}

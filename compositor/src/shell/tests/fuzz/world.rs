@@ -194,7 +194,8 @@ impl World {
         Ok(())
     }
 
-    /// `State::float_for_grab` and `State::begin_drag`.
+    /// `State::float_for_grab` and `State::begin_drag`, which the first motion
+    /// of a drag runs.
     fn begin_drag(&mut self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
         let shell = &mut self.fixture.shell;
         let on_its_monitor = shell.monitor_at(self.pointer).map(Monitor::id)
@@ -733,6 +734,7 @@ impl World {
                     && let Some(origin) = self.fixture.shell.output_origin_of(window)
                 {
                     let grip = self.pointer - origin.to_f64() - rect.loc.to_f64();
+                    let grip = self.fixture.shell.drag_floating(window, self.pointer, grip);
                     self.grab = Some(Grab::Move { window, grip });
                 }
             }
@@ -741,14 +743,16 @@ impl World {
                 if let Some(window) = self.pick(op.a)
                     && let Some(initial) = self.begin_drag(window)
                 {
+                    let edges = [
+                        ResizeEdge::TopLeft,
+                        ResizeEdge::BottomRight,
+                        ResizeEdge::TopRight,
+                        ResizeEdge::BottomLeft,
+                    ][op.b as usize % 4];
+                    self.fixture.shell.resize_floating(window, initial, edges);
                     self.grab = Some(Grab::Resize {
                         window,
-                        edges: [
-                            ResizeEdge::TopLeft,
-                            ResizeEdge::BottomRight,
-                            ResizeEdge::TopRight,
-                            ResizeEdge::BottomLeft,
-                        ][op.b as usize % 4],
+                        edges,
                         initial,
                         from: self.pointer,
                     });

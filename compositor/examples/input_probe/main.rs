@@ -5,6 +5,7 @@
 //! ```text
 //! window WIDTH HEIGHT    # maps a toplevel; surfaces are numbered from 0
 //! menu SURFACE           # maps a popup of a window or a menu, with a grab
+//! drag WINDOW            # asks for an interactive move with the last press
 //! move X Y               # puts the pointer at X and Y percent of the output
 //! push DX DY             # moves the pointer by a distance
 //! button CODE 0|1        # an evdev button up or down
@@ -104,6 +105,12 @@ impl Probe {
                 self.map_menu(usize::try_from(*parent)?, handle)?;
                 return Ok(WINDOW_TIME);
             }
+            ("drag", [window]) => self
+                .surface(usize::try_from(*window)?)?
+                .toplevel
+                .as_ref()
+                .context("only a window can be dragged")?
+                ._move(&self.seat, self.last_serial),
             ("move", [x, y]) => {
                 let (x, y) = self.at_percent(*x, *y);
                 self.injector.pointer_motion_absolute(&self.output, x, y);
