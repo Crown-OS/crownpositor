@@ -421,12 +421,7 @@ impl Workspace {
     /// The fallback is what makes vertical movement work, where the layout only
     /// has an opinion about crossing the master/stack split.
     pub fn neighbour(&self, from: WindowId, dir: Direction) -> Option<WindowId> {
-        let tiles: Vec<TileInfo> = self
-            .tiles
-            .iter()
-            .filter(|tile| tile.state().is_tiled())
-            .map(Tile::info)
-            .collect();
+        let tiles: Vec<TileInfo> = in_layout(&self.tiles).map(Tile::info).collect();
 
         if let Some(id) = self.tiling.neighbour(&tiles, from, dir) {
             return Some(id);
@@ -458,12 +453,8 @@ impl Workspace {
 
     pub fn apply_layout_op(&mut self, op: LayoutOp) -> bool {
         self.scratch_in.clear();
-        self.scratch_in.extend(
-            self.tiles
-                .iter()
-                .filter(|tile| tile.state().is_tiled())
-                .map(Tile::info),
-        );
+        self.scratch_in
+            .extend(in_layout(&self.tiles).map(Tile::info));
 
         let input = LayoutInput {
             area: self.area,
@@ -485,11 +476,8 @@ impl Workspace {
 
         self.scratch_in.clear();
         self.scratch_in.extend(
-            self.tiles
-                .iter()
-                .filter(|tile| {
-                    !tile.is_minimized() && tile.state().is_tiled() && Some(tile.id()) != fullscreen
-                })
+            in_layout(&self.tiles)
+                .filter(|tile| Some(tile.id()) != fullscreen)
                 .map(Tile::info),
         );
 
@@ -559,6 +547,13 @@ impl std::fmt::Debug for Workspace {
             .field("focus", &self.focus)
             .finish_non_exhaustive()
     }
+}
+
+/// The windows that have a place in the tiling layout, in layout order.
+fn in_layout(tiles: &[Tile]) -> impl Iterator<Item = &Tile> {
+    tiles
+        .iter()
+        .filter(|tile| tile.state().is_tiled() && !tile.is_minimized())
 }
 
 /// Moves the entry at `index` to the end of `entries` when it floats and an
