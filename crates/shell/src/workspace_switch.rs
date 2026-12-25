@@ -159,6 +159,9 @@ impl WorkspaceSwitch {
     /// follower grows its workspace list at the same moment.
     pub fn drag_torn(&mut self, travelled: f64, last: usize, torn: Option<Edge>) {
         let Some(drag) = self.drag.as_mut() else {
+            if torn == Some(Edge::Start) {
+                self.position.shift(1.0);
+            }
             return;
         };
         let mut wanted = drag.origin - travelled;
@@ -310,6 +313,14 @@ mod tests {
             "{}",
             switch.position()
         );
+    }
+
+    #[test]
+    fn a_viewport_at_rest_stays_on_its_workspace_when_one_is_made_before_it() {
+        let mut follower = WorkspaceSwitch::new(1);
+        follower.drag_torn(0.9, 2, Some(Edge::Start));
+        assert_eq!(follower.position(), 2.0);
+        assert!(!follower.is_active());
     }
 
     #[test]

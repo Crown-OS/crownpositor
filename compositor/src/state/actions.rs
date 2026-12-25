@@ -3,7 +3,7 @@
 //! Every arm mutates the model and nothing else; geometry, focus and the
 //! invariant check happen once at the end.
 
-use std::{io, os::unix::process::CommandExt, process::Stdio};
+use std::{io, process::Stdio};
 
 use smithay::{backend::input::InputTime, input::pointer::MotionEvent, utils::SERIAL_COUNTER};
 
@@ -77,7 +77,7 @@ impl State {
             }
 
             Action::ReloadConfig => {
-                self.apply_config(Config::load());
+                self.apply_config(self.config.current.reload());
             }
 
             Action::Lock => {
@@ -309,8 +309,9 @@ impl State {
             return;
         };
         let target = self.shell.keyboard_focus();
+        let previous = keyboard.current_focus();
 
-        if keyboard.current_focus() == target {
+        if previous == target {
             return;
         }
 
@@ -321,6 +322,7 @@ impl State {
         // `wl_keyboard.enter`, and smithay only reports focus after the enter.
         let seat = self.wayland.seat.clone();
         self.offer_selections_to(&seat, target.as_ref());
+        self.dismiss_popups_on_focus(previous.as_ref(), target.as_ref());
         keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
         self.sync_shortcuts_inhibitors();
         self.release_unfocused_pointer_constraint();
@@ -657,15 +659,7 @@ impl State {
             None => command.env_remove("DISPLAY"),
         };
 
-        // Safety: `setsid` is async-signal-safe and the only call between fork
-        // and exec.
-        unsafe {
-            command.pre_exec(|| {
-                let _ = smithay::reexports::rustix::process::setsid();
-                Ok(())
-            });
-        }
-
+        crownpositor_session::child::detach(&mut command);
         let child = command.spawn()?;
         tracing::debug!(program, pid = child.id(), "spawned");
         Ok(())

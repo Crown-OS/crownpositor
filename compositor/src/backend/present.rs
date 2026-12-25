@@ -2,7 +2,11 @@
 //! presentation feedback, FIFO and commit-timing barriers, and the record of
 //! which output each surface is mainly shown on, which all of those key off.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use smithay::{
     backend::renderer::element::{
@@ -24,7 +28,7 @@ use smithay::{
     utils::{Monotonic, Time},
     wayland::{
         commit_timing::CommitTimerBarrierStateUserData,
-        compositor::{CompositorHandler, SurfaceData},
+        compositor::{CompositorHandler, SurfaceAttributes, SurfaceData},
         dmabuf::DmabufFeedback,
         fifo::FifoBarrierCachedState,
     },
@@ -39,6 +43,75 @@ use crate::{
 /// How often a surface nobody can see still hears a frame callback: enough to
 /// keep it alive, not enough to cost anything.
 const OCCLUDED_FRAME_THROTTLE: Duration = Duration::from_secs(1);
+
+/// One refresh of one output, unique across outputs. Each surface gets what
+/// paces its next frame at most once in it: a frame with no damage waits for no
+/// vblank, so a client that commits nothing visible would otherwise commit and
+/// render as fast as the CPU can loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefreshCycle(u64);
+
+impl RefreshCycle {
+    pub fn next() -> Self {
+        static STARTED: AtomicU64 = AtomicU64::new(1);
+        Self(STARTED.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn claim(self, last: &AtomicU64) -> bool {
+        last.swap(self.0, Ordering::Relaxed) != self.0
+    }
+}
+
+/// The cycle an output is in.
+#[derive(Debug)]
+pub struct CurrentCycle {
+    cycle: RefreshCycle,
+    began: Duration,
+}
+
+impl CurrentCycle {
+    pub fn begin(now: Duration) -> Self {
+        Self {
+            cycle: RefreshCycle::next(),
+            began: now,
+        }
+    }
+
+    /// An idle output gets no vblank, so time ends its cycle as well. A client
+    /// slower than the display would otherwise be answered only at the vblank
+    /// of its own frame, and draw at half its rate.
+    pub fn at(&mut self, now: Duration, refresh_interval: Duration) -> RefreshCycle {
+        if now.saturating_sub(self.began) >= refresh_interval {
+            *self = Self::begin(now);
+        }
+        self.cycle
+    }
+}
+
+/// The last cycle a surface was answered in, zero before the first.
+#[derive(Debug, Default)]
+struct LastAnswered {
+    callbacks: AtomicU64,
+    barrier: AtomicU64,
+}
+
+/// Whether frame callbacks may go to a surface now. Only callbacks that wait
+/// use up the cycle, so the first commit after a pause is answered at once.
+fn may_answer_callbacks(data: &SurfaceData, cycle: RefreshCycle) -> bool {
+    let waiting = !data
+        .cached_state
+        .get::<SurfaceAttributes>()
+        .current()
+        .frame_callbacks
+        .is_empty();
+    waiting
+        && cycle.claim(
+            &data
+                .data_map
+                .get_or_insert_threadsafe(LastAnswered::default)
+                .callbacks,
+        )
+}
 
 /// Clients whose held-back commits a barrier release lets through.
 #[derive(Default)]
@@ -158,19 +231,22 @@ pub fn signal_fifo_barriers(
     shell: &Shell,
     output: &Output,
     cursor: &Cursor,
+    cycle: RefreshCycle,
     released: &mut ReleasedClients,
 ) {
     for_each_surface(shell, output, cursor, |surface, data| {
         if surface_primary_scanout_output(surface, data).is_some_and(|primary| primary != *output) {
             return;
         }
-        let barrier = data
-            .cached_state
-            .get::<FifoBarrierCachedState>()
-            .current()
-            .barrier
-            .take();
-        if let Some(barrier) = barrier {
+        let mut state = data.cached_state.get::<FifoBarrierCachedState>();
+        let waiting = &mut state.current().barrier;
+        let last = data
+            .data_map
+            .get_or_insert_threadsafe(LastAnswered::default);
+        if waiting.is_none() || !cycle.claim(&last.barrier) {
+            return;
+        }
+        if let Some(barrier) = waiting.take() {
             barrier.signal();
             released.insert(surface);
         }
@@ -179,12 +255,23 @@ pub fn signal_fifo_barriers(
 
 /// What lets clients draw their *next* frame: at the output's rate for what it
 /// shows, throttled for what nothing shows.
-pub fn send_frame_callbacks(shell: &Shell, output: &Output, cursor: &Cursor, now: Duration) {
+pub fn send_frame_callbacks(
+    shell: &Shell,
+    output: &Output,
+    cursor: &Cursor,
+    now: Duration,
+    cycle: RefreshCycle,
+) {
     let throttle = Some(OCCLUDED_FRAME_THROTTLE);
-    send_frames_on_output(shell, output, now, throttle, surface_primary_scanout_output);
+    send_frames_on_output(shell, output, now, throttle, |surface, data| {
+        surface_primary_scanout_output(surface, data)
+            .filter(|primary| primary != output || may_answer_callbacks(data, cycle))
+    });
     // A client's cursor surface is in neither the shell model nor the layer
     // map, so it needs its own callback or an animated cursor draws once.
-    cursor.send_frame(output, now, throttle);
+    cursor.send_frame(output, now, throttle, |data| {
+        may_answer_callbacks(data, cycle)
+    });
 }
 
 /// Answers every frame callback still waiting on what `output` shows, right
@@ -281,4 +368,33 @@ pub fn take_presentation_feedbacks(
     }
 
     feedback
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_is_answered_once_in_a_refresh_cycle() {
+        let last = LastAnswered::default();
+        let cycle = RefreshCycle::next();
+        assert!(cycle.claim(&last.callbacks));
+        assert!(!cycle.claim(&last.callbacks));
+        assert!(cycle.claim(&last.barrier), "barriers have their own turn");
+        assert!(RefreshCycle::next().claim(&last.callbacks));
+    }
+
+    #[test]
+    fn a_cycle_without_a_vblank_ends_after_a_refresh_interval() {
+        let interval = Duration::from_millis(16);
+        let began = Duration::from_secs(1);
+        let mut current = CurrentCycle::begin(began);
+        let cycle = current.at(began, interval);
+        assert_eq!(current.at(began + interval / 2, interval), cycle);
+
+        let idle_until = began + interval + interval / 4;
+        let next = current.at(idle_until, interval);
+        assert_ne!(next, cycle);
+        assert_eq!(current.at(idle_until + interval / 2, interval), next);
+    }
 }

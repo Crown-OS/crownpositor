@@ -7,6 +7,7 @@
 //! [`Tile`]: crate::shell::tile::Tile
 
 mod glide;
+mod held;
 mod ids;
 mod layout;
 

@@ -1,5 +1,6 @@
 use smithay::{
     desktop::{PopupKind, Window},
+    input::Seat,
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
@@ -15,6 +16,7 @@ use smithay::{
     },
 };
 
+use crownpositor_wayland::orphaned_popup;
 use protocols::crownos_android_shell::SizeLock;
 
 use super::{committed_buffer::CommittedBuffer, xdg_decoration::requested_chrome};
@@ -76,13 +78,19 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        orphaned_popup::popup_created(&surface);
         self.shell.unconstrain_popup(&surface);
         if let Err(err) = self.shell.popups.track_popup(PopupKind::Xdg(surface)) {
             tracing::warn!(%err, "failed to track a popup");
         }
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, _serial: Serial) {
+        // Menus of an agent or a guest are not the user's to close.
+        if Seat::from_resource(&seat).is_some_and(|seat| seat == self.wayland.seat) {
+            self.input.popup_grabs.push(surface);
+        }
+    }
 
     fn reposition_request(
         &mut self,
@@ -95,7 +103,9 @@ impl XdgShellHandler for State {
         surface.send_repositioned(token);
     }
 
-    fn popup_destroyed(&mut self, _surface: PopupSurface) {}
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        orphaned_popup::popup_destroyed(&surface);
+    }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
         if let Some(window) = self.window_for(&surface) {
@@ -337,7 +347,7 @@ impl State {
             toplevel.send_close();
             return None;
         }
-        let location = placeholder
+        let Some(location) = placeholder
             .and_then(|placeholder| self.shell.location(placeholder))
             .or(fullscreen_on)
             .or_else(|| carried.and_then(|_| self.carried_location()))
@@ -347,7 +357,11 @@ impl State {
                     .and_then(|target| self.launch_location(target))
             })
             .or_else(|| self.shell.rule_location(&rules))
-            .or_else(|| self.shell.default_location())?;
+            .or_else(|| self.shell.default_location())
+        else {
+            self.shell.keep_unmapped(unmapped);
+            return None;
+        };
         let Some(area) = self
             .shell
             .workspace(location)
@@ -490,6 +504,15 @@ impl State {
         let _ = toplevel;
         Some(id)
     }
+
+    /// Maps the windows that drew their first frame while no monitor was
+    /// there to show them. Nothing else would: a client that waits for its
+    /// window to appear does not commit again.
+    pub fn map_windows_without_monitor(&mut self) {
+        for surface in self.shell.drawn_unmapped_surfaces() {
+            self.map_pending(&surface, CommittedBuffer::Attached);
+        }
+    }
 }
 
 const PORTAL_APP_ID_PREFIXES: [&str; 2] =
@@ -544,7 +567,7 @@ fn auto_float(
         return true;
     }
     // A max size small in both axes is a dialog by any other name.
-    max.w > 0 && max.h > 0 && max.w * 2 < area.w && max.h * 2 < area.h
+    max.w > 0 && max.h > 0 && max.w.saturating_mul(2) < area.w && max.h.saturating_mul(2) < area.h
 }
 
 /// A frameless window with no title, like DaVinci Resolve's loading screen:
@@ -818,6 +841,12 @@ mod tests {
             !auto_float(None, None, false, (400, 300).into(), unset(), area()),
             "a minimum size alone is not a dialog"
         );
+    }
+
+    #[test]
+    fn an_unlimited_max_size_still_tiles() {
+        let unlimited = Size::from((i32::MAX, i32::MAX));
+        assert!(!auto_float(None, None, false, unset(), unlimited, area()));
     }
 
     #[test]

@@ -52,6 +52,7 @@ use crownpositor_shell::snapshot::SnapshotHandle;
 use std::{collections::HashMap, time::Instant};
 
 use smithay::{
+    backend::renderer::utils::with_renderer_surface_state,
     desktop::{
         LayerSurface, PopupManager, Window, WindowSurfaceType, layer_map_for_output,
         space::SpaceElement, utils::under_from_surface_tree,
@@ -994,6 +995,24 @@ impl Shell {
         Some(self.unmapped.remove(index))
     }
 
+    /// Puts back a window that [`Self::take_unmapped`] took out, for a later try.
+    pub fn keep_unmapped(&mut self, window: UnmappedWindow) {
+        self.unmapped.push(window);
+    }
+
+    /// The surfaces waiting in `unmapped` that already show a buffer.
+    pub fn drawn_unmapped_surfaces(&self) -> Vec<WlSurface> {
+        self.unmapped
+            .iter()
+            .map(|entry| &entry.surface)
+            .filter(|surface| {
+                with_renderer_surface_state(surface, |state| state.buffer().is_some())
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn next_cascade(&mut self) -> usize {
         let cascade = self.cascade;
         self.cascade = self.cascade.wrapping_add(1);
@@ -1429,11 +1448,10 @@ impl Shell {
         let Some(tile) = self.tile_mut(id) else {
             return false;
         };
-        if tile.state() == state {
-            tile.restore();
-        } else {
-            tile.set_state(state);
+        if tile.state() != state {
+            return self.set_window_state(id, state);
         }
+        tile.restore();
         self.mark_dirty(id);
         true
     }
@@ -1443,23 +1461,15 @@ impl Shell {
     /// Only one window per workspace may be fullscreen, so entering it demotes
     /// whoever held it — otherwise two windows would both claim the output.
     pub fn set_window_state(&mut self, id: WindowId, state: WindowState) -> bool {
-        if state == WindowState::Fullscreen
-            && let Some(location) = self.location(id)
-            && let Some(previous) = self.workspace(location).and_then(Workspace::fullscreen)
-            && previous != id
-            && let Some(tile) = self.tile_mut(previous)
-        {
-            tile.restore();
-        }
-
-        let Some(tile) = self.tile_mut(id) else {
+        let Some(workspace) = self.location(id).and_then(|at| self.workspace_mut(at)) else {
             return false;
         };
-        if tile.state() == state {
+        let Some(tile) = workspace.tile_mut(id).filter(|tile| tile.state() != state) else {
             return false;
-        }
+        };
         tile.set_state(state);
-        self.mark_dirty(id);
+        workspace.claim_fullscreen(id);
+        workspace.dirty.layout = true;
         true
     }
 

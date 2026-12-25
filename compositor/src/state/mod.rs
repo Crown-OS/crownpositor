@@ -139,6 +139,7 @@ impl State {
     /// is animating; client damage and model changes have to ask explicitly.
     pub fn queue_redraw(&mut self) {
         self.backend.queue_redraw(None);
+        self.wake_compositor_outputs(None);
     }
 
     /// Schedules a frame on the output containing `location`, and nowhere else.
@@ -154,6 +155,7 @@ impl State {
             return;
         };
         self.backend.queue_redraw(Some(&output));
+        self.wake_compositor_outputs(Some(&output));
     }
 
     /// Schedules a frame on the output that shows `surface`, and nowhere else,
@@ -174,6 +176,7 @@ impl State {
         match self.shell.output_showing(&root) {
             Some(output) => {
                 self.backend.queue_redraw(Some(&output));
+                self.wake_compositor_outputs(Some(&output));
                 self.queue_redraw_for_agent_output(&output);
             }
             None => self.queue_redraw(),

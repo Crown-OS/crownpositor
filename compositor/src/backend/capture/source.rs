@@ -1,5 +1,7 @@
 //! What a capture shows, and where that is on the desktop right now.
 
+use std::time::Duration;
+
 use smithay::{
     output::Output,
     utils::{Logical, Rectangle},
@@ -37,6 +39,20 @@ pub enum View<'a> {
 impl Placement<'_> {
     pub fn output(&self) -> &Output {
         self.monitor.output()
+    }
+
+    /// The refresh interval that paces a window or workspace capture. Nothing
+    /// else does: its frame answers the frame callbacks that bring the next
+    /// commit. An output capture is paced by the output's own frames.
+    pub fn refresh_interval(&self) -> Option<Duration> {
+        if matches!(self.view, View::Output) {
+            return None;
+        }
+        let refresh = self.output().current_mode()?.refresh;
+        u64::try_from(refresh)
+            .ok()
+            .filter(|refresh| *refresh > 0)
+            .map(|refresh| Duration::from_nanos(1_000_000_000_000 / refresh))
     }
 
     pub fn scale(&self) -> f64 {

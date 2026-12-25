@@ -14,8 +14,10 @@
 pub use crownpositor_backend_kms::crtc_pool;
 pub mod deep_color;
 pub mod device;
+pub use crownpositor_backend_kms::estimated_vblank;
 pub use crownpositor_backend_kms::feedback;
 pub use crownpositor_backend_kms::hdr_signal;
+use crownpositor_backend_kms::hotplug::{PlugEvent, plug_events};
 pub mod head;
 pub mod head_names;
 pub mod lighting;
@@ -36,10 +38,10 @@ use std::{
 };
 
 use anyhow::Context as _;
+use crownpositor_gpu::renderer::unshared_renderer;
 use smithay::{
     backend::{
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType},
-        egl::context::ContextPriority,
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{ImportDma, multigpu::gbm::GbmGlesBackend},
@@ -173,12 +175,8 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
 
     let udev_backend = UdevBackend::new(&seat_name).map_err(KmsError::Udev)?;
 
-    // High-priority EGL contexts so a heavyweight client cannot starve the
-    // compositor's own GPU work — the difference between a stutter in a game
-    // and a stutter in the whole desktop.
-    let gpu_manager =
-        KmsGpuManager::new(GbmGlesBackend::with_context_priority(ContextPriority::High))
-            .map_err(|err| KmsError::GpuManager(err.to_string()))?;
+    let gpu_manager = KmsGpuManager::new(GbmGlesBackend::with_factory(unshared_renderer))
+        .map_err(|err| KmsError::GpuManager(err.to_string()))?;
 
     let api = GraphicsApi::detect();
     let vulkan = match api {
@@ -298,11 +296,12 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                     if let Err(err) = kms.libinput.resume() {
                         tracing::error!(?err, "failed to resume libinput");
                     }
-                    for device in kms.devices.values_mut() {
+                    let handle = state.common.event_loop_handle.clone();
+                    for (node, device) in &mut kms.devices {
                         if let Err(err) = device.drm.activate(false) {
                             tracing::error!(%err, node = %device.node, "failed to reactivate DRM");
                         }
-                        for surface in device.surfaces.values_mut() {
+                        for (crtc, surface) in &mut device.surfaces {
                             // The other VT scribbled over the planes; buffer
                             // ages are meaningless now, so force full redraws.
                             surface.compositor.reset_buffers();
@@ -310,6 +309,9 @@ pub fn init(state: &mut State) -> anyhow::Result<()> {
                                 tracing::warn!(%err, output = surface.output.name(), "failed to read the CRTC state again");
                             }
                             surface.forget_lost_flip();
+                            // Only for a flip that could not be retired: the
+                            // watch may have ended during the pause.
+                            surface::arm_present_watch(&handle, surface, *node, *crtc);
                             surface.reset_tearing();
                             // A panel blanked before the switch stays blanked,
                             // but its CRTC was reset, so the state has to be
@@ -545,11 +547,9 @@ fn device_added(state: &mut State, node: DrmNode, path: &Path) -> Result<(), Kms
 /// "is there a CRTC free for this monitor?" — which is the question `test`
 /// exists to answer. `crtc::assign` does that instead.
 fn device_changed(state: &mut State, node: DrmNode) {
-    use smithay_drm_extras::drm_scanner::DrmScanEvent;
-
     // Scan first, act second: the `head_*` functions need the whole `State`,
     // so the device borrow must not outlive the scan.
-    let events: Vec<DrmScanEvent> = {
+    let events = {
         let Some(device) = state
             .backend
             .kms()
@@ -558,7 +558,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
             return;
         };
         match device.scanner.scan_connectors(&device.drm) {
-            Ok(scan) => scan.into_iter().collect(),
+            Ok(scan) => plug_events(&scan),
             Err(err) => {
                 tracing::error!(%err, %node, "failed to scan connectors");
                 return;
@@ -572,8 +572,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
     let mut appeared = Vec::new();
     for event in events {
         match event {
-            DrmScanEvent::Connected { connector, .. } => {
-                let handle = connector.handle();
+            PlugEvent::Plugged(handle) => {
                 let probed = state
                     .backend
                     .kms()
@@ -582,10 +581,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
                     .and_then(|drm| head::Head::probe(drm, handle));
 
                 let Some(mut probed) = probed else {
-                    tracing::warn!(
-                        connector = connector.interface_id(),
-                        "connector has no usable modes, ignoring"
-                    );
+                    tracing::warn!(connector = ?handle, "connector has no usable modes, ignoring");
                     continue;
                 };
                 if let Some(kms) = state.backend.kms() {
@@ -616,8 +612,7 @@ fn device_changed(state: &mut State, node: DrmNode) {
                 }
                 appeared.push(handle);
             }
-            DrmScanEvent::Disconnected { connector, .. } => {
-                let handle = connector.handle();
+            PlugEvent::Unplugged(handle) => {
                 if let Some(device) = state
                     .backend
                     .kms()

@@ -40,6 +40,12 @@ impl PresentWatch {
         }
     }
 
+    /// Whether a flip is owed that no timer looks out for. The output would
+    /// never render again if its event did not come.
+    pub fn needs_timer(&self, awaiting_flip: bool) -> bool {
+        awaiting_flip && self.timer.is_none()
+    }
+
     pub fn rendering(&mut self, output: &Output) {
         if !std::mem::replace(&mut self.rendered_any, true) {
             tracing::info!(output = output.name(), "rendering the first frame");
@@ -164,6 +170,21 @@ mod tests {
         watch.forget();
         assert_eq!(watch.check(at(5_000), &output), None);
         assert!(!watch.reported);
+    }
+
+    #[test]
+    fn a_flip_owed_after_the_watch_ended_in_a_pause_needs_a_new_timer() {
+        let output = output();
+        let mut watch = PresentWatch::new(at(0));
+        watch.queued(at(0), &output);
+        watch.forget();
+        assert_eq!(
+            watch.check(at(5_000), &output),
+            None,
+            "the timer ends in the pause"
+        );
+        assert!(watch.needs_timer(true));
+        assert!(!watch.needs_timer(false));
     }
 
     #[test]

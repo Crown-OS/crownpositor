@@ -16,6 +16,8 @@ use smithay::{
     },
 };
 
+use crownpositor_wayland::orphaned_popup::accept_commits_after_popup;
+
 use crate::{
     handlers::{
         commit_timing, committed_buffer::CommittedBuffer, drm_syncobj, layer_shell, xdg_shell,
@@ -38,6 +40,7 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         layer_shell::shield_orphaned_layer_state(surface);
+        accept_commits_after_popup::<State>(surface);
         drm_syncobj::hold_commits_until_ready(surface);
         commit_timing::render_timed_commits(surface);
     }

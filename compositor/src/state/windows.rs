@@ -5,17 +5,18 @@
 //! what it last sent, so an unchanged desktop costs a comparison and nothing
 //! on the wire.
 
+mod description;
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use calloop::timer::{TimeoutAction, Timer};
 use crownos_config::schema::VisualContext;
 use protocols::{
-    crownos_context::{
-        ContentType, ContextRecord, ContextWindowFlags, Sandbox, Sensitivity, SessionState,
-    },
+    crownos_context::{ContentType, ContextRecord, ContextWindowFlags, Sensitivity, SessionState},
     crownos_plugin_host::WATCH_WINDOWS,
     crownos_window_control::{Placement, WindowFlags, WindowRecord},
 };
@@ -32,23 +33,24 @@ use crate::{
     handlers::ext_workspace::workspace_identifier,
     shell::tile::WindowState,
     state::{
-        ClientState, State,
+        State,
         activity::{ActivityCounters, FLUSH_INTERVAL},
         interactions::Interactions,
     },
     utils::{id::WindowId, surface},
 };
+use description::{Description, Label, Place, pid_of, sandbox_of};
 
 /// Which windows must never be captured, and why, plus what each watcher was
 /// last told.
 pub struct WindowDirectory {
-    excluded_apps: Vec<Regex>,
-    private_titles: Vec<Regex>,
+    rules: PrivacyRules,
+    descriptions: HashMap<WindowId, Description>,
     /// Windows the engine flagged, until when.
     flagged: HashMap<WindowId, Instant>,
     sensitive: HashSet<WindowId>,
     blank_ids: BlankIds,
-    plugin_known: HashMap<WindowId, (String, String)>,
+    plugin_known: HashMap<WindowId, (Arc<str>, Arc<str>)>,
     plugin_focus: Option<WindowId>,
     /// Input from the user's own devices.
     pub activity: ActivityCounters,
@@ -61,8 +63,8 @@ pub struct WindowDirectory {
 impl WindowDirectory {
     pub fn new(rules: &VisualContext) -> Self {
         Self {
-            excluded_apps: glob_patterns(&rules.excluded_apps),
-            private_titles: patterns(&rules.private_titles),
+            rules: PrivacyRules::new(rules),
+            descriptions: HashMap::new(),
             flagged: HashMap::new(),
             sensitive: HashSet::new(),
             blank_ids: BlankIds::default(),
@@ -76,8 +78,8 @@ impl WindowDirectory {
     }
 
     pub fn set_rules(&mut self, rules: &VisualContext) {
-        self.excluded_apps = glob_patterns(&rules.excluded_apps);
-        self.private_titles = patterns(&rules.private_titles);
+        self.rules = PrivacyRules::new(rules);
+        self.descriptions.clear();
     }
 
     /// Treats `id` as sensitive for `duration`, on the engine's word.
@@ -97,13 +99,27 @@ impl WindowDirectory {
         self.sensitive.contains(&id)
     }
 
-    fn sensitivity(
-        &self,
-        id: WindowId,
-        app_id: &str,
-        title: &str,
-        app_excluded: bool,
-    ) -> Sensitivity {
+    fn now_ms(&self) -> u32 {
+        let elapsed: Duration = self.clock.now().into();
+        u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX)
+    }
+}
+
+/// The `visual_context` rules about what must not be captured.
+pub struct PrivacyRules {
+    excluded_apps: Vec<Regex>,
+    private_titles: Vec<Regex>,
+}
+
+impl PrivacyRules {
+    fn new(rules: &VisualContext) -> Self {
+        Self {
+            excluded_apps: glob_patterns(&rules.excluded_apps),
+            private_titles: patterns(&rules.private_titles),
+        }
+    }
+
+    fn sensitivity(&self, app_id: &str, title: &str) -> Sensitivity {
         let mut sensitivity = Sensitivity::empty();
         if self.excluded_apps.iter().any(|rule| rule.is_match(app_id)) {
             sensitivity |= Sensitivity::Excluded;
@@ -111,18 +127,7 @@ impl WindowDirectory {
         if self.private_titles.iter().any(|rule| rule.is_match(title)) {
             sensitivity |= Sensitivity::PrivateBrowsing;
         }
-        if app_excluded {
-            sensitivity |= Sensitivity::AppRequested;
-        }
-        if self.flagged.contains_key(&id) {
-            sensitivity |= Sensitivity::EngineFlagged;
-        }
         sensitivity
-    }
-
-    fn now_ms(&self) -> u32 {
-        let elapsed: Duration = self.clock.now().into();
-        u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX)
     }
 }
 
@@ -130,8 +135,8 @@ impl WindowDirectory {
 /// `window_changed`.
 struct PluginWindow {
     id: WindowId,
-    app_id: String,
-    title: String,
+    app_id: Arc<str>,
+    title: Arc<str>,
     workspace: u32,
 }
 
@@ -158,6 +163,7 @@ impl State {
         self.revoke_lost_guests();
         if !self.windows_are_watched() {
             self.forget_interactions();
+            self.windows.descriptions.clear();
             return;
         }
         let now = Instant::now();
@@ -169,9 +175,6 @@ impl State {
         let mut sensitive = HashSet::new();
         for tile in self.shell.tiles() {
             let id = tile.id();
-            let Some(identifier) = self.wayland.foreign_toplevels.identifier(id) else {
-                continue;
-            };
             let Some(location) = self.shell.location(id) else {
                 continue;
             };
@@ -179,34 +182,59 @@ impl State {
                 continue;
             };
             let surface = tile.surface();
-            let app_id = surface::app_id(surface).unwrap_or_default();
-            let title = tile.title().to_owned();
-            let client = surface.client();
-            let pid = client
-                .as_ref()
-                .and_then(|client| client.get_credentials(&self.common.display_handle).ok())
-                .map(|credentials| credentials.pid)
-                .unwrap_or(0);
-            let sandbox = client
-                .as_ref()
-                .and_then(|client| client.get_data::<ClientState>())
-                .and_then(|state| state.security_context.as_ref())
-                .map(|context| Sandbox {
-                    engine: context.sandbox_engine.clone().unwrap_or_default(),
-                    app_id: context.app_id.clone().unwrap_or_default(),
-                    instance_id: context.instance_id.clone().unwrap_or_default(),
-                })
-                .unwrap_or_default();
+            let on_agent = self.is_agent_output(location.output);
+            let place = || {
+                Place::new(
+                    location,
+                    monitor.output().name(),
+                    workspace_identifier(location.workspace),
+                )
+            };
+            let windows = &mut self.windows;
+            let description = match windows.descriptions.entry(id) {
+                Entry::Occupied(known) => {
+                    let description = known.into_mut();
+                    surface::with_app_id(surface, |app_id| {
+                        description
+                            .label
+                            .refresh(app_id, tile.title(), &windows.rules);
+                    });
+                    if !description.place.is_at(location) {
+                        description.place = place();
+                    }
+                    description
+                }
+                Entry::Vacant(unknown) => {
+                    let Some(identifier) = self.wayland.foreign_toplevels.identifier(id) else {
+                        continue;
+                    };
+                    unknown.insert(Description {
+                        identifier: identifier.into(),
+                        pid: pid_of(surface, &self.common.display_handle),
+                        sandbox: sandbox_of(surface),
+                        label: surface::with_app_id(surface, |app_id| {
+                            Label::read(app_id, tile.title(), &windows.rules)
+                        }),
+                        place: place(),
+                    })
+                }
+            };
+            let Description {
+                identifier,
+                pid,
+                sandbox,
+                label,
+                place,
+            } = &*description;
             let rect = tile.content_rect();
             let placement = Placement {
                 x: rect.loc.x,
                 y: rect.loc.y,
                 width: rect.size.w,
                 height: rect.size.h,
-                output: monitor.output().name(),
-                workspace: workspace_identifier(location.workspace),
+                output: place.output.clone(),
+                workspace: place.workspace.clone(),
             };
-            let on_agent = self.is_agent_output(location.output);
             let activated = focus == Some(id);
             let minimized = tile.is_minimized();
             let state = tile.state();
@@ -238,26 +266,32 @@ impl State {
                 context_flags |= ContextWindowFlags::Visible;
             }
             let app_excluded = self.wayland.capture_privacy_state.is_excluded(surface);
-            let sensitivity = self.windows.sensitivity(id, &app_id, &title, app_excluded);
+            let mut sensitivity = label.sensitivity;
+            if app_excluded {
+                sensitivity |= Sensitivity::AppRequested;
+            }
+            if windows.flagged.contains_key(&id) {
+                sensitivity |= Sensitivity::EngineFlagged;
+            }
             if !sensitivity.is_empty() {
                 sensitive.insert(id);
             }
             control.push(WindowRecord {
                 key: id.raw(),
                 identifier: identifier.clone(),
-                app_id: app_id.clone(),
-                title: title.clone(),
-                pid,
+                app_id: label.app_id.clone(),
+                title: label.title.clone(),
+                pid: *pid,
                 placement: placement.clone(),
                 flags,
             });
             context.push(ContextRecord {
                 key: id.raw(),
-                identifier,
-                app_id: app_id.clone(),
-                title: title.clone(),
-                pid,
-                sandbox,
+                identifier: identifier.clone(),
+                app_id: label.app_id.clone(),
+                title: label.title.clone(),
+                pid: *pid,
+                sandbox: sandbox.clone(),
                 placement,
                 flags: context_flags,
                 content_type: content_type_of(surface),
@@ -265,13 +299,19 @@ impl State {
             });
             plugin.push(PluginWindow {
                 id,
-                app_id,
-                title,
+                app_id: label.app_id.clone(),
+                title: label.title.clone(),
                 workspace: monitor
                     .index_of(location.workspace)
                     .and_then(|index| u32::try_from(index).ok())
                     .unwrap_or(0),
             });
+        }
+        if self.windows.descriptions.len() != control.len() {
+            let mapped: HashSet<WindowId> = plugin.iter().map(|window| window.id).collect();
+            self.windows
+                .descriptions
+                .retain(|id, _| mapped.contains(id));
         }
         let closing: HashSet<WindowId> = self
             .shell

@@ -14,6 +14,7 @@ pub mod copy;
 pub mod copy_cursor;
 mod cursor;
 pub mod delivery;
+mod frame_callbacks;
 pub use crownpositor_capture::formats;
 use crownpositor_capture::nv12;
 use crownpositor_capture::pacing;
@@ -29,7 +30,10 @@ use smithay::{
     backend::drm::DrmDeviceFd,
     output::Output,
     reexports::{
-        calloop::timer::{TimeoutAction, Timer},
+        calloop::{
+            LoopHandle, RegistrationToken,
+            timer::{TimeoutAction, Timer},
+        },
         wayland_server::backend::ObjectId,
     },
     wayland::drm_syncobj::supports_syncobj_eventfd,
@@ -47,14 +51,15 @@ use smithay::{
 use crate::backend::capture::{
     copy::{CopyOutcome, CopySession},
     copy_cursor::CopyCursor,
+    frame_callbacks::FrameCallbacks,
     screencopy::Screencopies,
 };
 
 use crate::{
     backend::capture::{
-        pacing::next_frame_at,
+        pacing::{frame_slot, next_frame_at},
         render::{Outcome, Scene, capture_frame},
-        source::{CaptureSource, View},
+        source::CaptureSource,
     },
     state::{BackendState, State},
     utils::id::{WindowId, WorkspaceId},
@@ -300,24 +305,50 @@ fn pace(state: &mut State, id: &ObjectId, now: Duration) -> bool {
     if !session.protocol.is_running() {
         return false;
     }
-    let Some(due) = next_frame_at(
-        session.last_frame_at,
-        session.protocol.frame_interval(),
-        now,
-    ) else {
+    let Some(due) = next_frame_at(session.last_frame_at, session.frame_interval(), now) else {
         return false;
     };
     if session.pacing_timer.is_none() {
         let id = id.clone();
-        session.pacing_timer = handle
-            .insert_source(Timer::from_duration(due - now), move |_, _, state| {
-                if let Some(session) = state.capture.session_mut(&id) {
-                    session.pacing_timer = None;
-                }
-                TimeoutAction::Drop
-            })
-            .inspect_err(|err| tracing::warn!(%err, "failed to arm a capture pacing timer"))
-            .ok();
+        session.pacing_timer = wake_after(&handle, due - now, move |state| {
+            if let Some(session) = state.capture.session_mut(&id) {
+                session.pacing_timer = None;
+            }
+        });
+    }
+    true
+}
+
+/// Runs the loop again after `delay`, and `woken` first.
+fn wake_after(
+    handle: &LoopHandle<'static, State>,
+    delay: Duration,
+    mut woken: impl FnMut(&mut State) + 'static,
+) -> Option<RegistrationToken> {
+    handle
+        .insert_source(Timer::from_duration(delay), move |_, _, state| {
+            woken(state);
+            TimeoutAction::Drop
+        })
+        .inspect_err(|err| tracing::warn!(%err, "failed to arm a capture pacing timer"))
+        .ok()
+}
+
+/// Holds back a copy of a window or workspace until its next refresh is due.
+/// Returns whether it was held back.
+fn pace_copy(state: &mut State, index: usize, now: Duration) -> bool {
+    let copy = &mut state.capture.copies[index];
+    let Some(due) = next_frame_at(copy.last_frame_at, copy.source_interval, now) else {
+        return false;
+    };
+    if copy.pacing_timer.is_none() {
+        let session = copy.session.as_ref();
+        copy.pacing_timer = wake_after(&state.common.event_loop_handle, due - now, move |state| {
+            let copies = &mut state.capture.copies;
+            if let Some(copy) = copies.iter_mut().find(|copy| copy.session == session) {
+                copy.pacing_timer = None;
+            }
+        });
     }
     true
 }
@@ -335,11 +366,13 @@ fn stop_lost_sources(state: &mut State) {
             session.shown_on = Some(placement.output().clone());
             session.dirty = true;
         }
+        session.source_interval = placement.refresh_interval();
         true
     });
 }
 
 fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
+    let elapsed = state.common.start_time.elapsed();
     if state
         .capture
         .session_mut(id)
@@ -357,6 +390,7 @@ fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
             config,
             text,
             windows,
+            virtual_outputs,
             ..
         } = state;
         let Some(session) = capture.session_mut(id) else {
@@ -368,7 +402,7 @@ fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
             }
             return;
         };
-        let callbacks = frame_callback_target(&placement);
+        let callbacks = FrameCallbacks::of(&placement, backend, virtual_outputs);
 
         let scene = Scene {
             shell,
@@ -389,12 +423,14 @@ fn render_session(state: &mut State, id: &ObjectId, now: Duration) {
 
         session.dirty = false;
         if matches!(outcome, Ok(Outcome::Rendered(_))) {
-            session.last_frame_at = Some(now);
+            session.last_frame_at = Some(frame_slot(
+                session.last_frame_at,
+                session.frame_interval(),
+                now,
+            ));
         }
-        if let Some((output, windows)) = callbacks {
-            for window in &windows {
-                window.send_frame(&output, now, None, |_, _| Some(output.clone()));
-            }
+        if let Some(callbacks) = callbacks {
+            callbacks.send(elapsed);
         }
         outcome
     };
@@ -418,6 +454,7 @@ fn render_copies(state: &mut State) {
         return;
     }
     let now: Duration = state.wayland.clock.now().into();
+    let elapsed = state.common.start_time.elapsed();
     {
         let State {
             capture,
@@ -443,6 +480,7 @@ fn render_copies(state: &mut State) {
                 copy.shown_on = Some(placement.output().clone());
                 copy.dirty = true;
             }
+            copy.source_interval = placement.refresh_interval();
             true
         });
     }
@@ -453,7 +491,7 @@ fn render_copies(state: &mut State) {
         if !copy.dirty || copy.pending.is_empty() {
             continue;
         }
-        if copy.shown_on.is_none() {
+        if copy.shown_on.is_none() || pace_copy(state, index, now) {
             continue;
         }
         let dma = state.capture.dmabuf_constraints(&mut state.backend);
@@ -466,13 +504,14 @@ fn render_copies(state: &mut State) {
             config,
             text,
             windows,
+            virtual_outputs,
             ..
         } = state;
         let copy = &mut capture.copies[index];
         let Some(placement) = copy.source.place(shell) else {
             continue;
         };
-        let callbacks = frame_callback_target(&placement);
+        let callbacks = FrameCallbacks::of(&placement, backend, virtual_outputs);
         let scene = Scene {
             shell,
             placement,
@@ -494,10 +533,10 @@ fn render_copies(state: &mut State) {
             Ok(CopyOutcome::Copied(damage)) => {
                 copy::complete(copy, damage, now);
                 copy.dirty = false;
-                if let Some((output, windows)) = callbacks {
-                    for window in &windows {
-                        window.send_frame(&output, now, None, |_, _| Some(output.clone()));
-                    }
+                copy.last_frame_at =
+                    Some(frame_slot(copy.last_frame_at, copy.source_interval, now));
+                if let Some(callbacks) = callbacks {
+                    callbacks.send(elapsed);
                 }
             }
             Ok(CopyOutcome::Unchanged) => copy.dirty = false,
@@ -579,23 +618,6 @@ fn render_screencopies(state: &mut State) {
             None => pending.frame.fail(),
         }
     }
-}
-
-/// The windows a window or workspace capture draws, which need frame
-/// callbacks from the capture itself: off screen, nothing else paces them.
-fn frame_callback_target(
-    placement: &source::Placement<'_>,
-) -> Option<(smithay::output::Output, Vec<smithay::desktop::Window>)> {
-    let windows = match placement.view {
-        View::Output => return None,
-        View::Window(tile) => vec![tile.window().clone()],
-        View::Workspace(workspace) => workspace
-            .tiles()
-            .iter()
-            .map(|tile| tile.window().clone())
-            .collect(),
-    };
-    Some((placement.output().clone(), windows))
 }
 
 fn report_cursors(state: &mut State) {

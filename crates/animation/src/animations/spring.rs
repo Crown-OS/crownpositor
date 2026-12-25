@@ -169,9 +169,12 @@ impl Spring {
     }
 
     pub fn at_rest(&self) -> bool {
-        let position_tolerance = EPSILON_POS.max(self.target.abs() * f32::EPSILON * SETTLE_ULPS);
-        (self.position - self.target).abs() < position_tolerance
-            && self.velocity.abs() < EPSILON_VEL
+        let resolution = self.target.abs() * f32::EPSILON;
+        // Below this speed, a sub-step moves the position less than f32 can hold. The position
+        // stops short of the target and the velocity stays there.
+        let stalled_velocity = resolution / SUBSTEP;
+        (self.position - self.target).abs() < EPSILON_POS.max(resolution * SETTLE_ULPS)
+            && self.velocity.abs() < EPSILON_VEL.max(stalled_velocity)
     }
 
     pub fn snap_to_target(&mut self) {
@@ -473,5 +476,28 @@ mod tests {
         }
         assert!(spring.at_rest());
         assert_eq!(spring.position, 1135.0);
+    }
+
+    #[test]
+    fn springs_come_to_rest_at_the_sizes_of_a_large_monitor() {
+        let profiles = [
+            SpringProfile::SNAPPY,
+            SpringProfile::SMOOTH,
+            SpringProfile::GESTURE,
+            SpringProfile::TRACK,
+        ];
+        let mut restless = Vec::new();
+        for profile in profiles {
+            for target in [2048.0, 2544.0, 3440.0, 3840.0, 5120.0, 7680.0] {
+                for distance in [-1000.0, -16.0, 16.0, 1000.0] {
+                    let mut spring = Spring::with_profile(target + distance, profile);
+                    spring.set_target(target);
+                    if settle(&mut spring, 300).is_none() || spring.position != target {
+                        restless.push((profile.stiffness, target, distance));
+                    }
+                }
+            }
+        }
+        assert!(restless.is_empty(), "{restless:?}");
     }
 }

@@ -82,13 +82,8 @@ impl State {
                                 .input
                                 .app_keybinds
                                 .ordinary_key_pressed(handle.raw_code());
+                            state.input.modifier_tap.spoil();
                         }
-
-                        /*
-                         * Disqualifies the modifier-only chord, so Super+Q does
-                         * not also fire the bare-Super binding on release.
-                         */
-                        state.input.mod_chord_polluted = true;
 
                         // An open menu owns the keyboard: it was opened
                         // deliberately, and a keystroke reaching the client
@@ -234,6 +229,11 @@ impl State {
             },
         );
 
+        let tapped = self
+            .input
+            .modifier_tap
+            .update(ModMask::from_smithay(&keyboard.modifier_state()));
+
         if let Some((input, caps_lock)) = lock_press {
             self.on_lock_key(input, caps_lock);
             return;
@@ -254,12 +254,12 @@ impl State {
 
         // Dispatch after `keyboard.input` returns, not inside the filter:
         // `handle_action` calls back into this same `KeyboardHandle`.
-        if !bypass {
-            self.update_mod_chord();
-            if let Some(action) = self.take_mod_chord_action() {
-                self.handle_action(action);
-                return;
-            }
+        if let Some(action) = tapped
+            .filter(|_| !bypass)
+            .and_then(|tapped| self.input.bindings.lookup_mod_only(tapped))
+        {
+            self.handle_action(action);
+            return;
         }
 
         match (key_state, &action) {
@@ -273,40 +273,5 @@ impl State {
         if let Some(action) = action {
             self.handle_action(action);
         }
-    }
-
-    /// Tracks a held modifier-only chord across its press and release edges.
-    fn update_mod_chord(&mut self) {
-        let Some(keyboard) = self.wayland.seat.get_keyboard() else {
-            return;
-        };
-        let mask = ModMask::from_smithay(&keyboard.modifier_state());
-
-        if mask.is_empty() {
-            return;
-        }
-
-        // A new or extended modifier combination re-arms the chord.
-        if self.input.mod_chord_armed != Some(mask) {
-            self.input.mod_chord_armed = Some(mask);
-            self.input.mod_chord_polluted = false;
-        }
-    }
-
-    /// Fires on the release edge, and only if nothing else was pressed while the
-    /// modifier was held.
-    fn take_mod_chord_action(&mut self) -> Option<Action> {
-        let keyboard = self.wayland.seat.get_keyboard()?;
-        if !ModMask::from_smithay(&keyboard.modifier_state()).is_empty() {
-            return None;
-        }
-
-        let armed = self.input.mod_chord_armed.take()?;
-        let polluted = std::mem::take(&mut self.input.mod_chord_polluted);
-        if polluted {
-            return None;
-        }
-
-        self.input.bindings.lookup_mod_only(armed)
     }
 }

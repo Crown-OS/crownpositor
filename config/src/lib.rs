@@ -15,7 +15,8 @@ pub use rules::{ResolvedRule, WindowRules};
 pub use startup::split_argv;
 pub use watch::{PointerSetting, Update, Watch};
 
-use crownos_config::{load, load_strict};
+use crownos_config::{PatchError, load, load_strict, save};
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Grants are read strictly: a file that does not parse gives no grants for
 /// now, and is never replaced with defaults.
@@ -23,6 +24,26 @@ pub fn load_context_access() -> ContextAccess {
     load_strict(ContextAccess::SECTION).unwrap_or_else(|error| {
         tracing::warn!(%error, "context_access.ron does not parse; no app gets context");
         ContextAccess::default()
+    })
+}
+
+/// Reads a section, edits it and writes it back. A file that does not parse is
+/// one the user is halfway through editing: it is an error and stays as it is,
+/// because writing over it would lose every setting it holds.
+pub fn edit_section<T: DeserializeOwned + Serialize + Default>(
+    section: &str,
+    edit: impl FnOnce(&mut T),
+) -> Result<T, PatchError> {
+    let mut value: T = load_strict(section)?;
+    edit(&mut value);
+    save(section, &value)?;
+    Ok(value)
+}
+
+fn reload<T: DeserializeOwned + Serialize + Default + Clone>(section: &str, current: &T) -> T {
+    load_strict(section).unwrap_or_else(|error| {
+        tracing::warn!(%error, section, "the settings in use stay");
+        current.clone()
     })
 }
 
@@ -60,6 +81,27 @@ impl Config {
             visual_context: load(VisualContext::SECTION),
             context_access: load_context_access(),
             input: load(Input::SECTION),
+        }
+    }
+
+    /// Reads every section again. A section that does not parse keeps the
+    /// values in use: a typo in one file must not reset it to the defaults.
+    pub fn reload(&self) -> Self {
+        let compositor: Compositor = reload(Compositor::SECTION, &self.compositor);
+
+        Self {
+            window_rules: WindowRules::compile(&compositor.window_rules),
+            compositor,
+            keybinds: reload(Keybinds::SECTION, &self.keybinds),
+            appearance: reload(Appearance::SECTION, &self.appearance),
+            display: reload(Display::SECTION, &self.display),
+            glass: reload(GlassSettings::SECTION, &self.glass),
+            lock: reload(Lock::SECTION, &self.lock),
+            theme: reload(Theme::SECTION, &self.theme),
+            agents: reload(Agents::SECTION, &self.agents),
+            visual_context: reload(VisualContext::SECTION, &self.visual_context),
+            context_access: load_context_access(),
+            input: reload(Input::SECTION, &self.input),
         }
     }
 

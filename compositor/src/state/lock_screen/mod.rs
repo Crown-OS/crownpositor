@@ -12,6 +12,8 @@ mod idle;
 mod keys;
 mod logind;
 mod scene;
+#[cfg(test)]
+mod tests;
 mod visuals;
 mod wake;
 
@@ -42,7 +44,7 @@ use smithay::{
 
 use crownos_config::schema::LockBackground;
 
-use crate::{shell::lock_screen::Backdrop, state::State};
+use crate::{input::trackpad::gestures::GestureState, shell::lock_screen::Backdrop, state::State};
 
 pub use idle::IdleLock;
 pub use keys::key_input;
@@ -157,11 +159,7 @@ impl State {
         };
         let dim = config.dim;
 
-        self.dismiss_menu();
-        for monitor in self.shell.monitors_mut() {
-            monitor.spacecontrol_mut().close();
-            monitor.window_control_mut().dismiss();
-        }
+        self.let_go_for_lock();
         self.shell.lock_screen.begin(flow, backdrop, dim);
         self.release_seat_for_lock();
 
@@ -197,11 +195,27 @@ impl State {
         self.queue_redraw();
     }
 
-    /// No grab, no client focus, the compositor's own cursor.
-    fn release_seat_for_lock(&mut self) {
+    /// Ends what a lock interrupts: the locked session drops the events that
+    /// would end it. Injected keys and buttons come up, a swipe goes back, and
+    /// menus, modes and pointer grabs close.
+    pub(crate) fn let_go_for_lock(&mut self) {
+        self.input.frame_press = None;
+        self.release_injected_input();
+        self.dismiss_menu();
+        self.dismiss_every_popup();
+        self.input.gesture = GestureState::new();
+        self.shell.cancel_workspace_swipe();
+        for monitor in self.shell.monitors_mut() {
+            monitor.spacecontrol_mut().close();
+            monitor.window_control_mut().dismiss();
+        }
         if let Some(pointer) = self.wayland.seat.get_pointer() {
             pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
         }
+    }
+
+    /// No client focus, the compositor's own cursor.
+    fn release_seat_for_lock(&mut self) {
         if let Some(keyboard) = self.wayland.seat.get_keyboard() {
             keyboard.unset_grab(self);
         }

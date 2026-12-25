@@ -215,6 +215,10 @@ impl State {
         let state = event.state();
         if state == ButtonState::Pressed {
             self.input.app_keybinds.cancel_modifier_chord();
+            self.input.modifier_tap.spoil();
+        }
+        if self.popup_grab_takes(event.button_code(), state) {
+            return;
         }
 
         // Before any other return, so that no release can leave the mark set
@@ -312,7 +316,7 @@ impl State {
         else {
             return;
         };
-        if self.shell.focused_window_id() == Some(id) {
+        if self.shell.focused_window_id() == Some(id) || self.input.popup_grabs.is_open() {
             return;
         }
         self.note_switch(SwitchMethod::Hover, self.interaction_origin());
@@ -377,6 +381,7 @@ impl State {
             return;
         };
         self.input.app_keybinds.cancel_modifier_chord();
+        self.input.modifier_tap.spoil();
 
         let source = event.source();
         let mut frame = AxisFrame::new(event.time()).source(source);

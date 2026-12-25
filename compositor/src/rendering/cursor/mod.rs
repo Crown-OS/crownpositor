@@ -46,7 +46,7 @@ use smithay::{
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{IsAlive, Logical, Physical, Point, Scale, Transform},
-    wayland::compositor::with_states,
+    wayland::compositor::{SurfaceData, with_states},
 };
 
 use crate::rendering::{
@@ -406,6 +406,7 @@ impl Cursor {
         output: &Output,
         time: std::time::Duration,
         throttle: Option<std::time::Duration>,
+        may_answer: impl Fn(&SurfaceData) -> bool,
     ) {
         for surface in self.surfaces() {
             smithay::desktop::utils::send_frames_surface_tree(
@@ -413,7 +414,7 @@ impl Cursor {
                 output,
                 time,
                 throttle,
-                |_, _| Some(output.clone()),
+                |_, data| may_answer(data).then(|| output.clone()),
             );
         }
     }

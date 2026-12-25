@@ -34,6 +34,15 @@ impl ModMask {
     pub fn is_empty(self) -> bool {
         self == Self::default()
     }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            logo: self.logo || other.logo,
+            ctrl: self.ctrl || other.ctrl,
+            alt: self.alt || other.alt,
+            shift: self.shift || other.shift,
+        }
+    }
 }
 
 impl From<Mods> for ModMask {

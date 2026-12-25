@@ -20,6 +20,7 @@ use std::{
     thread,
 };
 
+use crownpositor_session::child::close_private_descriptors_on_exec;
 use smithay::reexports::rustix::io::{FdFlags, fcntl_setfd};
 
 use crate::state::launch_target;
@@ -84,10 +85,11 @@ fn command(binary: &OsStr, display: &str, listeners: &[UnixListener]) -> Command
         // Ours points at the sockets this process is about to serve.
         .env_remove("DISPLAY");
 
-    // Safety: `fcntl` is async-signal-safe and the only call between fork and
-    // exec.
+    // Safety: both calls are async-signal-safe and the only ones between fork
+    // and exec.
     unsafe {
         command.pre_exec(move || {
+            close_private_descriptors_on_exec()?;
             for fd in &fds {
                 // Safety: the parent holds these open until `spawn` returns.
                 let fd = BorrowedFd::borrow_raw(*fd);

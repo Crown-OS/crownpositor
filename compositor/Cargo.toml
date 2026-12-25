@@ -117,6 +117,9 @@ name = "virtual_keyboard_probe"
 name = "keyboard_focus_probe"
 
 [[example]]
+name = "input_probe"
+
+[[example]]
 name = "agent_cursor_probe"
 
 [[example]]
@@ -133,3 +136,6 @@ name = "agent_workspace_probe"
 
 [[example]]
 name = "hidden_toplevel_probe"
+
+[[example]]
+name = "window_capture_probe"

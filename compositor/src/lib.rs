@@ -1,7 +1,7 @@
 mod backend;
 use crownpositor_color as color;
 use crownpositor_display::brightness;
-use crownpositor_session::controls;
+use crownpositor_session::{controls, termination};
 mod handlers;
 mod input;
 use crownpositor_layout as layout;
@@ -26,6 +26,9 @@ pub fn run() -> anyhow::Result<Exit> {
     let mut event_loop =
         EventLoop::<State>::try_new().with_context(|| "Failed to initialize the event loop")?;
     let mut state = State::try_new(&mut event_loop)?;
+    termination::watch(&state.common.tasks, |state: &mut State| {
+        state.common.end_session(Exit::Quit)
+    });
 
     let preference = backend::Preference::detect();
     match preference {

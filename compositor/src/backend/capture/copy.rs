@@ -14,6 +14,7 @@ use smithay::{
         },
     },
     output::Output,
+    reexports::calloop::RegistrationToken,
     reexports::wayland_server::{
         Resource, backend::ObjectId, protocol::wl_buffer::WlBuffer, protocol::wl_shm,
     },
@@ -46,6 +47,11 @@ pub struct CopySession {
     pub source: CaptureSource,
     pub shown_on: Option<Output>,
     pub dirty: bool,
+    /// The refresh interval a window or workspace source is paced by.
+    pub source_interval: Option<Duration>,
+    pub last_frame_at: Option<Duration>,
+    /// Wakes the loop once the next frame may be copied.
+    pub pacing_timer: Option<RegistrationToken>,
     pub pending: Vec<Frame>,
     pub copier: Copier,
 }
@@ -68,6 +74,9 @@ impl CopySession {
             },
             source,
             dirty: true,
+            source_interval: None,
+            last_frame_at: None,
+            pacing_timer: None,
             pending: Vec::new(),
             copier: Copier::default(),
         }

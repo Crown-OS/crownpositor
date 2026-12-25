@@ -356,6 +356,9 @@ impl State {
     }
 
     /// Releases whatever the seat held, drops its focus and removes its global.
+    ///
+    /// The seat keeps its pointer and keyboard. A client that has not heard that the seat is
+    /// gone still sends requests on it, and Smithay panics when it finds a seat without them.
     pub(crate) fn release_driven_seat(&mut self, driven: &mut DrivenSeat) {
         let time = frame_time(0);
         if let Some(pointer) = driven.seat.get_pointer() {

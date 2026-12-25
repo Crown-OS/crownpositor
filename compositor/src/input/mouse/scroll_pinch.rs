@@ -45,7 +45,6 @@ impl State {
         // Scrolling up is zooming in, as with Ctrl + scroll.
         let scale = start_scale * (-amount / SCROLL_PER_E_FOLD).exp();
         self.input.scroll_pinch_scale = Some(scale);
-        self.input.mod_chord_polluted = true;
 
         pointer.gesture_pinch_update(
             self,

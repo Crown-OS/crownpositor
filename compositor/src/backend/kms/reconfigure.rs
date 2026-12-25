@@ -260,6 +260,15 @@ pub fn card_node(kms: &KmsState, output: &Output) -> Option<CardNode> {
         })
 }
 
+/// Whether frames reach an output: its panel is on and this VT is in front.
+pub fn is_presenting(kms: &KmsState, output: &Output) -> bool {
+    kms.devices
+        .values()
+        .filter(|device| device.drm.is_active())
+        .flat_map(|device| device.surfaces.values())
+        .any(|surface| surface.output == *output && surface.powered)
+}
+
 /// Whether an output's panel is powered.
 pub fn output_power(kms: &KmsState, output: &Output) -> Option<bool> {
     kms.devices

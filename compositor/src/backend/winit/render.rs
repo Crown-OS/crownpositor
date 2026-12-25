@@ -29,7 +29,7 @@ use crate::{
     backend::{
         capture::CaptureState,
         debug_frames,
-        present::{self, ReleasedClients},
+        present::{self, RefreshCycle, ReleasedClients},
         winit::{WinitState, viewport::Viewport},
     },
     rendering::{
@@ -135,8 +135,15 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
 
     let now = common.start_time.elapsed();
     for viewport in drawn.iter().filter_map(|index| winit.viewports.get(*index)) {
-        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, now);
-        present::signal_fifo_barriers(scene.shell, &viewport.output, scene.cursor, &mut released);
+        let cycle = RefreshCycle::next();
+        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, now, cycle);
+        present::signal_fifo_barriers(
+            scene.shell,
+            &viewport.output,
+            scene.cursor,
+            cycle,
+            &mut released,
+        );
     }
 
     // Winit only redraws on demand. Scheduling only while something is moving is

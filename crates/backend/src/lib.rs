@@ -102,6 +102,17 @@ impl RedrawState {
         true
     }
 
+    /// Goes idle whatever was waited for. Returns the estimated vblank timer,
+    /// which the caller has to remove or it would end a later frame early.
+    #[must_use]
+    pub fn cancel(&mut self) -> Option<RegistrationToken> {
+        match std::mem::take(self) {
+            Self::WaitingForEstimatedVBlank(token)
+            | Self::WaitingForEstimatedVBlankAndQueued(token) => Some(token),
+            Self::Idle | Self::Queued | Self::WaitingForVBlank { .. } => None,
+        }
+    }
+
     pub fn awaiting_flip(&self) -> bool {
         matches!(self, Self::WaitingForVBlank { .. })
     }
@@ -155,6 +166,35 @@ mod tests {
             assert!(!state.presented(PresentationEvent::VBlank, true));
             assert!(state.presented(PresentationEvent::Estimated, retry));
             assert_eq!(state.is_queued(), deferred || retry);
+        }
+    }
+
+    #[test]
+    fn cancelling_hands_back_the_timer_of_every_state_that_has_one() {
+        let event_loop = calloop::EventLoop::<()>::try_new().unwrap();
+        let token = event_loop
+            .handle()
+            .insert_source(calloop::timer::Timer::immediate(), |_, _, _| {
+                calloop::timer::TimeoutAction::Drop
+            })
+            .unwrap();
+        for (mut state, timer) in [
+            (RedrawState::Idle, None),
+            (RedrawState::Queued, None),
+            (
+                RedrawState::WaitingForVBlank {
+                    redraw_needed: true,
+                },
+                None,
+            ),
+            (RedrawState::WaitingForEstimatedVBlank(token), Some(token)),
+            (
+                RedrawState::WaitingForEstimatedVBlankAndQueued(token),
+                Some(token),
+            ),
+        ] {
+            assert_eq!(state.cancel(), timer);
+            assert!(matches!(state, RedrawState::Idle));
         }
     }
 

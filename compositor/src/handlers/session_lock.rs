@@ -16,11 +16,7 @@ impl SessionLockHandler for State {
     /// Hides the desktop at once; the client hears `locked` only after every
     /// output has drawn that, in `confirm_session_lock`.
     fn lock(&mut self, confirmation: SessionLocker) {
-        self.dismiss_menu();
-        for monitor in self.shell.monitors_mut() {
-            monitor.spacecontrol_mut().close();
-            monitor.window_control_mut().dismiss();
-        }
+        self.let_go_for_lock();
         self.shell.session_lock.begin(confirmation);
         self.announce_lock_state();
         self.queue_redraw();

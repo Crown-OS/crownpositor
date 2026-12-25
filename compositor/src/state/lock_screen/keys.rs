@@ -6,11 +6,12 @@ use std::time::Instant;
 use lockscreen::flow::{KeyInput, Response};
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Event, InputBackend, InputEvent, InputTime, PointerMotionEvent,
+        AbsolutePositionEvent, ButtonState, Event, InputBackend, InputEvent, InputTime,
+        PointerButtonEvent, PointerMotionEvent,
     },
     input::{
         keyboard::{Keysym, KeysymHandle, ModifiersState},
-        pointer::MotionEvent,
+        pointer::{ButtonEvent, MotionEvent},
     },
     utils::{Logical, Point, SERIAL_COUNTER},
 };
@@ -90,6 +91,10 @@ impl State {
                         event.time(),
                     )
                 }),
+            InputEvent::PointerButton { event } if event.state() == ButtonState::Released => {
+                self.release_locked_button(event.button_code(), event.time());
+                None
+            }
             _ => None,
         };
         self.lock_screen_pointer(location);
@@ -111,6 +116,23 @@ impl State {
             self.mark_lock_dirty();
             self.schedule_lock_wake();
         }
+    }
+
+    /// A button held since before the lock comes up in the seat too, or it
+    /// would hold a grab after the unlock. No client has the pointer to hear it.
+    fn release_locked_button(&mut self, button: u32, time: InputTime) {
+        let Some(pointer) = self.wayland.seat.get_pointer() else {
+            return;
+        };
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state: ButtonState::Released,
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            },
+        );
     }
 
     fn move_locked_pointer(&mut self, location: Point<f64, Logical>, time: InputTime) {

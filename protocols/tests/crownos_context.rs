@@ -288,9 +288,9 @@ fn serve(
 fn record(key: WindowKey, title: &str) -> ContextRecord {
     ContextRecord {
         key,
-        identifier: format!("w{key}"),
-        app_id: "org.example.Notes".to_owned(),
-        title: title.to_owned(),
+        identifier: format!("w{key}").into(),
+        app_id: "org.example.Notes".into(),
+        title: title.into(),
         pid: 0,
         sandbox: Sandbox::default(),
         placement: Placement {
@@ -298,8 +298,8 @@ fn record(key: WindowKey, title: &str) -> ContextRecord {
             y: 0,
             width: 100,
             height: 100,
-            output: "DP-1".to_owned(),
-            workspace: "1".to_owned(),
+            output: "DP-1".into(),
+            workspace: "1".into(),
         },
         flags: ContextWindowFlags::Visible,
         content_type: ContentType::None,

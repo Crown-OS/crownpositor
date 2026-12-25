@@ -12,8 +12,9 @@ use crate::{
     input::decoration::{FramePress, LastClick},
     input::keyboard::HeldControl,
     input::mouse::constraint::PointerLock,
+    input::popup_grab::PopupGrabs,
     input::{
-        shortcuts::{AppKeybinds, Bindings, GestureBindings, ModMask},
+        shortcuts::{AppKeybinds, Bindings, GestureBindings, ModifierTap},
         trackpad::gestures::GestureState,
     },
     rendering::cursor::Cursor,
@@ -35,11 +36,9 @@ pub struct InputState {
     /// A held volume or brightness key, stepping again on a timer.
     pub held_control: Option<HeldControl>,
 
-    /// A held modifier-only chord, plus whether an ordinary key was struck while
-    /// it was held. `Super` alone fires on release, and only if nothing else
-    /// happened in between.
-    pub mod_chord_armed: Option<ModMask>,
-    pub mod_chord_polluted: bool,
+    /// `Super` alone fires on release, and only if nothing else happened in
+    /// between.
+    pub modifier_tap: ModifierTap,
 
     /// Global logical coordinates, not per-output.
     pub pointer_location: Point<f64, Logical>,
@@ -49,6 +48,8 @@ pub struct InputState {
     pub cursor: Cursor,
     /// The pointer constraint in force, if any.
     pub pointer_lock: PointerLock,
+    /// Client menus that close on a press outside of their client.
+    pub popup_grabs: PopupGrabs,
 
     /// The window control the pointer is over, if any. Only the renderer reads
     /// it — a hovered control lifts rather than changing what a click does.
@@ -85,11 +86,11 @@ impl InputState {
             gesture: GestureState::new(),
             intercepted: HashSet::new(),
             held_control: None,
-            mod_chord_armed: None,
-            mod_chord_polluted: false,
+            modifier_tap: ModifierTap::default(),
             pointer_location: (0.0, 0.0).into(),
             cursor: Cursor::new(&config.appearance.cursor_theme),
             pointer_lock: PointerLock::default(),
+            popup_grabs: PopupGrabs::default(),
             hovered_control: None,
             frame_press: None,
             last_frame_click: None,
