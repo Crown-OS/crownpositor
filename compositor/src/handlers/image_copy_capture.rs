@@ -10,6 +10,7 @@ use smithay::wayland::{
     },
 };
 use smithay::{
+    backend::renderer::buffer_dimensions,
     output::Output,
     reexports::wayland_server::protocol::wl_pointer::WlPointer,
     utils::{Buffer as BufferCoords, Size},
@@ -118,12 +119,17 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn cursor_frame(&mut self, session: &CursorSessionRef, frame: Frame) {
+        let size = session.current_constraints().map(|current| current.size);
         match self
             .capture
             .copy_cursors
             .iter_mut()
             .find(|cursor| cursor.session == *session)
         {
+            // Smithay only refuses a buffer that is too small.
+            Some(_) if buffer_dimensions(&frame.buffer()) != size => {
+                frame.fail(CaptureFailureReason::BufferConstraints)
+            }
             Some(cursor) => cursor.pending.push(frame),
             None => frame.fail(CaptureFailureReason::Stopped),
         }
