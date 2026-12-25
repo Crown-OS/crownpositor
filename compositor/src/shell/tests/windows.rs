@@ -24,6 +24,9 @@ use crate::{
     utils::id::WindowId,
 };
 
+/// What a window of the desk draws before it is given a size.
+const OWN_SIZE: (i32, i32) = (400, 300);
+
 pub(super) struct Desk {
     pub(super) clients: Clients,
     pub(super) fixture: Fixture,
@@ -45,7 +48,7 @@ impl Desk {
 
     pub(super) fn open(&mut self) -> anyhow::Result<WindowId> {
         let tile = self.clients.open(Opening {
-            size: (400, 300),
+            size: OWN_SIZE,
             min: (0, 0),
             max: (0, 0),
             floating: false,
@@ -250,5 +253,114 @@ fn a_client_that_never_answers_does_not_hold_the_layout() -> anyhow::Result<()> 
         .count();
     assert_eq!(waiting, 0);
     assert!(!desk.keeps_moving()?);
+    Ok(())
+}
+
+fn restore_after_a_switch_to_floating(state: WindowState) -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let window = desk.open()?;
+    desk.fixture.shell.toggle_window_state(state);
+    desk.fixture.shell.refresh();
+    desk.clients.settle()?;
+
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    desk.fixture.shell.refresh();
+    let tile = desk.fixture.shell.tile(window).context("window")?;
+    assert_eq!(tile.state(), state);
+
+    desk.fixture.shell.toggle_window_state(state);
+    desk.fixture.shell.refresh();
+    let tile = desk.fixture.shell.tile(window).context("window")?;
+    assert!(tile.state().is_floating(), "{:?}", tile.state());
+    assert_eq!(tile.content_size(), OWN_SIZE.into());
+    Ok(())
+}
+
+#[test]
+fn a_maximized_window_restores_floating_on_a_floating_workspace() -> anyhow::Result<()> {
+    restore_after_a_switch_to_floating(WindowState::Maximized)
+}
+
+#[test]
+fn a_fullscreen_window_restores_floating_on_a_floating_workspace() -> anyhow::Result<()> {
+    restore_after_a_switch_to_floating(WindowState::Fullscreen)
+}
+
+#[test]
+fn a_tiled_window_floats_at_its_own_size_when_the_workspace_does() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let window = desk.open()?;
+    desk.clients.settle()?;
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    desk.fixture.shell.refresh();
+
+    let tile = desk.fixture.shell.tile(window).context("window")?;
+    assert_eq!(tile.content_size(), OWN_SIZE.into());
+    Ok(())
+}
+
+#[test]
+fn a_window_that_opens_fullscreen_restores_floating_on_a_floating_workspace() -> anyhow::Result<()>
+{
+    let mut desk = Desk::new()?;
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    let mut tile = desk.clients.open(Opening {
+        size: OWN_SIZE,
+        min: (0, 0),
+        max: (0, 0),
+        floating: false,
+        hung: false,
+    })?;
+    tile.set_state(WindowState::Fullscreen);
+    let window = tile.id();
+    let location = desk.fixture.shell.default_location().context("workspace")?;
+    desk.fixture.shell.insert_tile(tile, location);
+    assert_eq!(desk.fullscreen()?, vec![window]);
+
+    desk.fixture.shell.restore_window(window);
+    let tile = desk.fixture.shell.tile(window).context("window")?;
+    assert!(tile.state().is_floating(), "{:?}", tile.state());
+    Ok(())
+}
+
+#[test]
+fn a_window_that_floated_restores_tiled_on_a_tiling_workspace() -> anyhow::Result<()> {
+    for state in [WindowState::Maximized, WindowState::Fullscreen] {
+        let mut desk = Desk::new()?;
+        desk.fixture
+            .shell
+            .set_workspace_mode(WorkspaceMode::Floating);
+        let window = desk.open()?;
+        desk.fixture.shell.toggle_window_state(state);
+        desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+        let tile = desk.fixture.shell.tile(window).context("window")?;
+        assert_eq!(tile.state(), state);
+
+        desk.fixture.shell.toggle_window_state(state);
+        let tile = desk.fixture.shell.tile(window).context("window")?;
+        assert!(tile.state().is_tiled(), "{:?}", tile.state());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_float_shortcut_does_not_tile_a_window_on_a_floating_workspace() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    let window = desk.open()?;
+
+    assert!(!desk.fixture.shell.toggle_floating());
+    let tile = desk.fixture.shell.tile(window).context("window")?;
+    assert!(tile.state().is_floating(), "{:?}", tile.state());
     Ok(())
 }

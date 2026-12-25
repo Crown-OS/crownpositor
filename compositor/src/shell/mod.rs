@@ -1416,13 +1416,19 @@ impl Shell {
         let Some(id) = self.focused_window_id() else {
             return false;
         };
-        let area = self
-            .location(id)
-            .and_then(|at| self.workspace(at))
-            .map(Workspace::area);
+        let Some(workspace) = self.location(id).and_then(|at| self.workspace(at)) else {
+            return false;
+        };
+        // A floating workspace has no layout for the window to go back to.
+        if workspace.mode().is_floating()
+            && workspace
+                .tile(id)
+                .is_some_and(|tile| tile.state().is_floating())
+        {
+            return false;
+        }
+        let area = workspace.area();
         let cascade = self.next_cascade();
-
-        let Some(area) = area else { return false };
         let Some(tile) = self.tile_mut(id) else {
             return false;
         };
