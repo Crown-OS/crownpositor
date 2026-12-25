@@ -281,7 +281,7 @@ impl State {
         let on_left = !pointer.is_grabbed() && event.button_code() == decoration::LEFT_BUTTON;
         let frame = match state {
             ButtonState::Pressed => on_left.then(|| self.frame_under_pointer()).flatten(),
-            ButtonState::Released => self.input.frame_press.map(|press| press.window),
+            ButtonState::Released => frame_released(event.button_code(), self.input.frame_press),
         };
 
         if state == ButtonState::Pressed && !pointer.is_grabbed() && frame.is_none() {
@@ -483,6 +483,14 @@ impl State {
     }
 }
 
+/// Which frame a release goes to: the one with an armed control, and only for
+/// the button that arms one.
+fn frame_released(button: u32, armed: Option<decoration::FramePress>) -> Option<WindowId> {
+    armed
+        .filter(|_| button == decoration::LEFT_BUTTON)
+        .map(|press| press.window)
+}
+
 fn pointer_serial_time<I: InputBackend>(event: &impl Event<I>) -> (Serial, InputTime) {
     (SERIAL_COUNTER.next_serial(), event.time())
 }
@@ -551,6 +559,21 @@ fn scroll_axis(frame: AxisFrame, axis: Axis, amount: Option<f64>, v120: Option<f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::decoration::Control;
+
+    const RIGHT_BUTTON: u32 = 0x111;
+
+    #[test]
+    fn only_the_left_button_finishes_a_click_on_a_frame() {
+        let window = WindowId::next();
+        let armed = Some(decoration::FramePress {
+            window,
+            control: Control::Close,
+        });
+        assert_eq!(frame_released(RIGHT_BUTTON, armed), None);
+        assert_eq!(frame_released(decoration::LEFT_BUTTON, armed), Some(window));
+        assert_eq!(frame_released(decoration::LEFT_BUTTON, None), None);
+    }
 
     #[test]
     fn a_missing_scroll_axis_does_not_stop_the_gesture() {
