@@ -636,7 +636,8 @@ impl State {
         }
     }
 
-    /// `setsid` reparents the child to init, so the compositor never has to reap.
+    /// The program gets a session of its own, so a signal from our terminal does
+    /// not reach it.
     fn spawn(&self, argv: &[String]) -> io::Result<()> {
         let Some((program, args)) = argv.split_first() else {
             return Ok(());
@@ -660,8 +661,8 @@ impl State {
         };
 
         crownpositor_session::child::detach(&mut command);
-        let child = command.spawn()?;
-        tracing::debug!(program, pid = child.id(), "spawned");
+        let pid = self.common.tasks.spawn_and_reap(command)?;
+        tracing::debug!(program, pid, "spawned");
         Ok(())
     }
 }
