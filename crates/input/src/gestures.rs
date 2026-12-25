@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use crownpositor_animation::animations::velocity::VelocityTracker;
 
-// Deltas are unaccelerated, normalized by libinput to a 1000 dpi device:
-// ~39 units are one millimetre of finger travel.
-
-/// Travel before a swipe commits to an axis (~0.5 mm).
+/// Show a provisional drag when one axis clearly dominates.
+const PREVIEW_DISTANCE: f64 = 5.0;
+const PREVIEW_DOMINANCE: f64 = 2.0;
+/// Travel in unaccelerated input units before a gesture may commit.
 const AXIS_LOCK_THRESHOLD: f64 = 20.0;
-/// Travel needed for a swipe to fire rather than snap back (~25 mm).
+/// Travel needed for a swipe to fire rather than snap back.
 const COMMIT_DISTANCE: f64 = 200.0;
-/// Release speed that fires a swipe on its own (~10 cm/s).
+/// Release speed that fires a swipe on its own.
 const COMMIT_VELOCITY: f64 = 4000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,7 +51,7 @@ pub enum Axis {
 pub struct GestureUpdate {
     pub fingers: Fingers,
     pub axis: Axis,
-    /// Cumulative travel along the locked axis, in unaccelerated units.
+    /// Cumulative travel along the selected axis, in unaccelerated units.
     pub delta: f64,
 }
 
@@ -87,6 +87,25 @@ impl GestureState {
         self.fingers = Fingers::from_count(count);
         self.axis = None;
         self.motion.begin(at);
+    }
+
+    /// A preview never locks an axis or contributes extra travel to a flick.
+    pub fn preview(&self) -> Option<GestureUpdate> {
+        if self.fingers != Some(Fingers::Three) || self.axis.is_some() {
+            return None;
+        }
+        let (x, y) = self.motion.position();
+        let (axis, delta, cross) = if x.abs() >= y.abs() {
+            (Axis::Horizontal, x, y)
+        } else {
+            (Axis::Vertical, y, x)
+        };
+        (delta.abs() >= PREVIEW_DISTANCE && delta.abs() >= cross.abs() * PREVIEW_DOMINANCE)
+            .then_some(GestureUpdate {
+                fingers: Fingers::Three,
+                axis,
+                delta,
+            })
     }
 
     pub fn update(&mut self, delta: (f64, f64), at: Duration) -> Option<GestureUpdate> {
@@ -197,6 +216,49 @@ mod tests {
         let update = state.update((10.0, 90.0), ms(30)).expect("active");
         assert_eq!(update.delta, 160.0);
         assert_eq!(update.axis, Axis::Horizontal);
+    }
+
+    #[test]
+    fn a_fast_preview_cannot_commit_on_velocity() {
+        for delta in [(5.0, 0.0), (0.0, -5.0)] {
+            let mut state = started(3);
+            assert!(state.update(delta, ms(1)).is_none());
+            assert!(state.preview().is_some());
+            let Some(release) = state.end(false, ms(1)) else {
+                panic!("missing release")
+            };
+            assert_eq!(release.velocity, 0.0);
+            assert_eq!(release.gesture, None);
+            assert!(state.preview().is_none());
+        }
+    }
+
+    #[test]
+    fn a_preview_can_reverse_or_give_way_to_the_other_axis() {
+        let mut state = started(3);
+        state.update((8.0, 1.0), ms(8));
+        assert_eq!(state.preview().map(|p| p.axis), Some(Axis::Horizontal));
+        state.update((-8.0, -1.0), ms(16));
+        assert!(state.preview().is_none());
+        state.update((8.0, -8.0), ms(24));
+        assert!(state.preview().is_none());
+        state.update((-5.0, -4.0), ms(32));
+        assert_eq!(state.preview().map(|p| p.axis), Some(Axis::Vertical));
+        let locked = state.update((17.0, 0.0), ms(40));
+        assert_eq!(
+            locked.map(|p| (p.axis, p.delta)),
+            Some((Axis::Horizontal, 20.0))
+        );
+        assert!(state.preview().is_none());
+    }
+
+    #[test]
+    fn other_finger_counts_never_preview() {
+        for count in [1, 2, 4, 5] {
+            let mut state = started(count);
+            state.update((10.0, 0.0), ms(5));
+            assert!(state.preview().is_none());
+        }
     }
 
     #[test]

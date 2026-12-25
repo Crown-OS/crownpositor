@@ -39,11 +39,6 @@ impl State {
         self.overview_is_open() || self.window_control_is_open()
     }
 
-    /// Points the overviews in scope at the fingers.
-    pub fn drive_overview(&mut self, travelled: f64) {
-        self.shell.drive_overview(travelled);
-    }
-
     /// Lets a swipe go. Returns whether there was one to let go of, so the
     /// caller knows the release is spoken for.
     pub fn release_overview(&mut self, cancelled: bool, velocity: f64) -> bool {
