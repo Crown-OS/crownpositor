@@ -1,7 +1,8 @@
 //! Starts the compositor nested and captures two windows that draw on every
 //! frame callback, one on the shown workspace and one on a hidden one. The
 //! captures must not give the windows frame callback times of another clock, nor
-//! drive them past the refresh rate. Needs a host Wayland display and the probe built first:
+//! drive them past the refresh rate, and must refuse a buffer larger than the
+//! window. Needs a host Wayland display and the probe built first:
 //! `cargo build --example window_capture_probe &&
 //! cargo test --test nested_window_capture -- --ignored`.
 
@@ -102,6 +103,7 @@ fn a_captured_window_keeps_its_frame_callbacks() -> anyhow::Result<()> {
     let hidden = report(start(&probe, &runtime, "3")?)?;
     for report in [shown, hidden] {
         assert_eq!(report["backwards"], 0, "frame callback times go forward");
+        assert_eq!(report["refused_buffers"], 2, "one too wide, one too tall");
         assert!(report["captures"] > 1, "the window was captured");
         assert!(
             report["callbacks_while_captured"] <= report["refreshes"] * 5 / 4,

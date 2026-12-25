@@ -1,6 +1,7 @@
 //! Maps a window that draws on every frame callback, captures it through
 //! `ext-image-copy-capture-v1` as fast as the compositor answers, and prints
-//! what its frame callbacks did meanwhile and once the capture was over.
+//! what its frame callbacks did meanwhile and once the capture was over. It
+//! first tries buffers larger than the window, and prints how many were refused.
 
 use std::{
     os::fd::AsFd,
@@ -9,7 +10,7 @@ use std::{
 
 use anyhow::{Context, ensure};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, event_created_child,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop, event_created_child,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -33,7 +34,7 @@ use wayland_protocols::{
             ext_image_capture_source_v1::ExtImageCaptureSourceV1,
         },
         image_copy_capture::v1::client::{
-            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
+            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
             ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options},
             ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
         },
@@ -83,6 +84,8 @@ struct Probe {
     callbacks: Callbacks,
     capture_size: Option<(i32, i32)>,
     captures: u32,
+    /// Frames that failed because of the buffer.
+    refused_buffers: u32,
     is_frame_over: bool,
     /// Of the output, in frames in 1000 seconds.
     refresh: i32,
@@ -153,6 +156,7 @@ fn main() -> anyhow::Result<()> {
         callbacks: Callbacks::default(),
         capture_size: None,
         captures: 0,
+        refused_buffers: 0,
         is_frame_over: false,
         refresh: 0,
     };
@@ -169,24 +173,32 @@ fn main() -> anyhow::Result<()> {
         probe.capture_size.is_some()
     })?;
     let size = probe.capture_size.context("no capture size")?;
-    let buffer = shm_buffer(&shm, size, &handle)?;
-    let begin_frame = || {
+    let capture_into = |buffer: &WlBuffer| {
         let frame = session.create_frame(&handle, ());
-        frame.attach_buffer(&buffer);
+        frame.attach_buffer(buffer);
         frame.damage_buffer(0, 0, size.0, size.1);
         frame.capture();
     };
-    begin_frame();
+    for oversized in [(size.0 + 1, size.1), (size.0, size.1 + 1)] {
+        capture_into(&shm_buffer(&shm, oversized, &handle)?);
+        probe.wait_until(&mut queue, "answer to an oversized buffer", |probe| {
+            probe.is_frame_over
+        })?;
+        probe.is_frame_over = false;
+    }
+    let buffer = shm_buffer(&shm, size, &handle)?;
+    capture_into(&buffer);
     let captured = probe.count_callbacks(&mut queue, CAPTURE_TIME, |probe| {
         if std::mem::take(&mut probe.is_frame_over) {
-            begin_frame();
+            capture_into(&buffer);
         }
     })?;
     session.destroy();
     let afterwards = probe.count_callbacks(&mut queue, AFTERWARDS, |_| {})?;
 
     println!(
-        "captures={} callbacks_while_captured={captured} refreshes={} callbacks_afterwards={afterwards} backwards={}",
+        "refused_buffers={} captures={} callbacks_while_captured={captured} refreshes={} callbacks_afterwards={afterwards} backwards={}",
+        probe.refused_buffers,
         probe.captures,
         probe.refresh / 1000 * CAPTURE_TIME.as_secs() as i32,
         probe.callbacks.backwards
@@ -321,6 +333,9 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Probe {
     ) {
         match event {
             ext_image_copy_capture_frame_v1::Event::Ready => probe.captures += 1,
+            ext_image_copy_capture_frame_v1::Event::Failed {
+                reason: WEnum::Value(FailureReason::BufferConstraints),
+            } => probe.refused_buffers += 1,
             ext_image_copy_capture_frame_v1::Event::Failed { .. } => {}
             _ => return,
         }
