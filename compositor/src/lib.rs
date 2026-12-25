@@ -58,5 +58,6 @@ pub fn run() -> anyhow::Result<Exit> {
     event_loop
         .run(None, &mut state, State::finish_dispatch)
         .with_context(|| "The event loop stopped unexpectedly")?;
+    state.persist_pending_output_config();
     Ok(state.common.exit)
 }
