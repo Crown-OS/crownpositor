@@ -96,6 +96,7 @@ pub fn toggle_connection(state: &mut State, number: u8) {
 }
 
 fn remove_viewport(state: &mut State, index: usize, connection: Connection) {
+    state.persist_pending_output_config();
     let State { backend, shell, .. } = &mut *state;
     let Some(output) = backend
         .winit()

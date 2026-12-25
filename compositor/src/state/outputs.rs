@@ -248,7 +248,14 @@ impl State {
     /// the user set — never on a test, and never on a hotplug that changed no
     /// setting — because the user may have the file open in an editor and the
     /// compositor would win.
+    ///
+    /// Only the file waits. The config in memory is applied again whenever an
+    /// output comes or goes, so it takes the change now.
     pub(crate) fn schedule_persist(&mut self) {
+        let mut compositor = std::mem::take(&mut self.config.current.compositor);
+        self.record_output_config(&mut compositor);
+        self.config.current.compositor = compositor;
+
         if let Some(token) = self.config.persist.take() {
             self.common.event_loop_handle.remove(token);
         }
@@ -266,6 +273,16 @@ impl State {
         self.config.persist = token;
     }
 
+    /// Writes a change that still waits for its [`PERSIST_DEBOUNCE`]. Runs before
+    /// an output goes, because the write reads the settings from the outputs that
+    /// are lit, and before the session ends.
+    pub(crate) fn persist_pending_output_config(&mut self) {
+        if let Some(token) = self.config.persist.take() {
+            self.common.event_loop_handle.remove(token);
+            self.persist_output_config();
+        }
+    }
+
     /// Writes the outputs section back, preserving everything else in the file.
     ///
     /// Read-modify-write rather than serialising the in-memory `Compositor`:
@@ -275,9 +292,7 @@ impl State {
     /// writing from memory would silently discard hand-edited sections.
     fn persist_output_config(&mut self) {
         let saved = config::edit_section(Compositor::SECTION, |on_disk: &mut Compositor| {
-            self.derive_output_settings(on_disk);
-            on_disk.output_layouts =
-                self.derive_output_layouts(std::mem::take(&mut on_disk.output_layouts));
+            self.record_output_config(on_disk);
         });
 
         match saved {
@@ -291,6 +306,12 @@ impl State {
             }
             Err(err) => tracing::warn!(%err, "failed to persist the output configuration"),
         }
+    }
+
+    fn record_output_config(&self, compositor: &mut Compositor) {
+        self.derive_output_settings(compositor);
+        compositor.output_layouts =
+            self.derive_output_layouts(std::mem::take(&mut compositor.output_layouts));
     }
 
     /// Per-monitor settings, merged onto whatever the file already had.
