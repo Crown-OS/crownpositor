@@ -132,6 +132,14 @@ impl OutputConfig {
     }
 }
 
+/// The scale a monitor gets when it is asked for `scale`. Snapped to the
+/// nearest 120th: `wp_fractional_scale_v1` can name no other, and a client told
+/// 157/120 for an output drawn at 1.31 renders every buffer a hair off the size
+/// it is drawn at.
+pub fn usable_scale(scale: f64) -> f64 {
+    closest_representable_scale(scale.clamp(0.1, 8.0))
+}
+
 /// What applying the config changed on a monitor.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -738,11 +746,8 @@ impl Monitor {
         self.set_mode(mode)
     }
 
-    /// Snapped to the nearest 120th: `wp_fractional_scale_v1` can name no
-    /// other, and a client told 157/120 for an output drawn at 1.31 renders
-    /// every buffer a hair off the size it is drawn at.
     pub fn set_scale(&mut self, scale: f64) -> bool {
-        let scale = Scale::Fractional(closest_representable_scale(scale.clamp(0.1, 8.0)));
+        let scale = Scale::Fractional(usable_scale(scale));
         if self.config.scale.fractional_scale() == scale.fractional_scale() {
             return false;
         }
@@ -1483,7 +1488,7 @@ mod tests {
     }
 }
 
-fn transform_from_config(transform: OutputTransform) -> Transform {
+pub fn transform_from_config(transform: OutputTransform) -> Transform {
     match transform {
         OutputTransform::Normal => Transform::Normal,
         OutputTransform::R90 => Transform::_90,
