@@ -32,10 +32,12 @@ use crate::{
         },
         render::{CrownRenderer, KmsRenderer},
     },
+    color::pipeline::OutputEncoding,
     rendering::{
         self, Elements, FrameStyle,
         blur::{BlurCache, BlurConfig, BlurSession},
         cursor::Cursor,
+        decorate::TileDecorator,
         decoration::TextRenderer,
         rounded::GlesDecorator,
         sources::{CursorOverlay, window_elements, workspace_elements},
@@ -396,6 +398,11 @@ where
     let locked = shell.is_locked() && !matches!(placement.view, View::Output);
     if locked {
         return Elements::<R, R::Decorator<'frame>>::new();
+    }
+    // The client is not told an encoding for a window or a workspace, so it
+    // takes the image as SDR, whatever the output scans out.
+    if !matches!(placement.view, View::Output) {
+        decorator.convert_colors(shell.described_surfaces.conversions(&OutputEncoding::sdr()));
     }
     let covers = sensitive_blanks(&placement, blanks, scale);
     let mut elements = match placement.view {
