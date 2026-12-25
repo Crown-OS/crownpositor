@@ -298,6 +298,17 @@ mod tests {
     }
 
     #[test]
+    fn a_flick_that_rests_before_the_lift_snaps_back() {
+        let mut state = started(4);
+        let step = COMMIT_DISTANCE * 0.2;
+        state.update((step, 0.0), ms(5));
+        state.update((step, 0.0), ms(10));
+        let release = state.end(false, ms(160)).expect("a gesture was running");
+        assert_eq!(release.velocity, 0.0);
+        assert_eq!(release.gesture, None);
+    }
+
+    #[test]
     fn the_release_velocity_is_signed_like_the_travel() {
         let mut state = started(4);
         state.update((-200.0, 0.0), ms(10));
