@@ -44,7 +44,10 @@ use protocols::crownos_screencast::{Capability, CursorMode, StopReason};
 pub use session::CaptureSession;
 
 use smithay::{
-    backend::{allocator::dmabuf::Dmabuf, renderer::Bind},
+    backend::{
+        allocator::dmabuf::Dmabuf,
+        renderer::{Bind, Renderer},
+    },
     wayland::image_copy_capture::{CaptureFailureReason, DmabufConstraints},
 };
 
@@ -58,7 +61,7 @@ use crate::backend::capture::{
 use crate::{
     backend::capture::{
         pacing::{frame_slot, next_frame_at},
-        render::{Outcome, Scene, capture_frame},
+        render::{CaptureRenderer, Outcome, Scene, capture_frame},
         source::CaptureSource,
     },
     state::{BackendState, State},
@@ -273,6 +276,7 @@ macro_rules! with_capture_renderer {
 pub fn render_pending(state: &mut State) {
     render_copies(state);
     render_screencopies(state);
+    schedule_copier_expiry(state);
     if state.capture.sessions.is_empty() {
         return;
     }
@@ -595,7 +599,7 @@ fn render_screencopies(state: &mut State) {
             hovered: input.hovered_control,
             blanks: windows.blank_ids(),
         };
-        let copier = capture.screencopies.copier(&pending.output);
+        let copier = capture.screencopies.copier(&pending.output, now);
         let outcome = with_capture_renderer!(backend, |renderer| screencopy::copy(
             renderer,
             copier,
@@ -617,6 +621,35 @@ fn render_screencopies(state: &mut State) {
             }
             None => pending.frame.fail(),
         }
+    }
+}
+
+/// Arranges to be woken when the next idle `wlr-screencopy` copier is due to
+/// be dropped. One timer covers all of them.
+fn schedule_copier_expiry(state: &mut State) {
+    let screencopies = &mut state.capture.screencopies;
+    let Some(expiry) = screencopies.next_expiry() else {
+        return;
+    };
+    let now: Duration = state.wayland.clock.now().into();
+    if screencopies.wakes_at.is_some_and(|wake| now < wake) {
+        return;
+    }
+    let delay = expiry.saturating_sub(now);
+    screencopies.wakes_at =
+        wake_after(&state.common.event_loop_handle, delay, drop_idle_copiers).map(|_| expiry);
+}
+
+fn drop_idle_copiers(state: &mut State) {
+    let now: Duration = state.wayland.clock.now().into();
+    state.capture.screencopies.drop_idle_copiers(now);
+    // The renderer frees dropped textures the next time it draws, which an
+    // idle desktop never does.
+    let freed = with_capture_renderer!(&mut state.backend, |renderer| renderer
+        .gles()
+        .cleanup_texture_cache());
+    if let Some(Err(err)) = freed {
+        tracing::warn!(%err, "failed to free the textures of an idle screencopy");
     }
 }
 

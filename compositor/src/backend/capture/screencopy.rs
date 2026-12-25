@@ -1,6 +1,8 @@
 //! The render side of `wlr-screencopy`: whole outputs or regions of them,
 //! one frame per request.
 
+use std::time::Duration;
+
 use smithay::{
     output::Output,
     utils::{Buffer as BufferCoords, Logical, Rectangle, Size},
@@ -17,6 +19,9 @@ use crate::backend::capture::{
     source::Placement,
 };
 
+/// How long an output's copier is kept after its last use.
+const COPIER_LIFETIME: Duration = Duration::from_secs(5);
+
 pub struct PendingScreencopy {
     pub frame: ScreencopyFrame,
     pub output: Output,
@@ -25,12 +30,27 @@ pub struct PendingScreencopy {
     pub due: bool,
 }
 
+struct OutputCopier {
+    output: Output,
+    copier: Copier,
+    last_used: Duration,
+}
+
+impl OutputCopier {
+    fn expiry(&self) -> Duration {
+        self.last_used + COPIER_LIFETIME
+    }
+}
+
 /// One copier per captured output, so repeated copies keep their effect
-/// caches and redraw only what went stale in each buffer.
+/// caches and redraw only what went stale in each buffer. It holds textures
+/// as large as the output, so an idle one is dropped.
 #[derive(Default)]
 pub struct Screencopies {
     pub pending: Vec<PendingScreencopy>,
-    copiers: Vec<(Output, Copier)>,
+    copiers: Vec<OutputCopier>,
+    /// When the loop wakes up to drop the idle copiers.
+    pub wakes_at: Option<Duration>,
 }
 
 impl Screencopies {
@@ -51,19 +71,48 @@ impl Screencopies {
 
     pub fn output_removed(&mut self, output: &Output) {
         self.pending.retain(|pending| pending.output != *output);
-        self.copiers.retain(|(copied, _)| copied != output);
+        self.copiers.retain(|kept| kept.output != *output);
     }
 
-    pub fn copier(&mut self, output: &Output) -> &mut Copier {
-        let index = match self.copiers.iter().position(|(copied, _)| copied == output) {
+    pub fn copier(&mut self, output: &Output, now: Duration) -> &mut Copier {
+        let index = match self.copiers.iter().position(|kept| kept.output == *output) {
             Some(index) => index,
             None => {
-                self.copiers.push((output.clone(), Copier::default()));
+                self.copiers.push(OutputCopier {
+                    output: output.clone(),
+                    copier: Copier::default(),
+                    last_used: now,
+                });
                 self.copiers.len() - 1
             }
         };
-        &mut self.copiers[index].1
+        let used = &mut self.copiers[index];
+        used.last_used = now;
+        &mut used.copier
     }
+
+    /// When the next copier that no frame waits for is due to be dropped.
+    pub fn next_expiry(&self) -> Option<Duration> {
+        self.copiers
+            .iter()
+            .filter(|kept| !is_awaited(&self.pending, &kept.output))
+            .map(OutputCopier::expiry)
+            .min()
+    }
+
+    pub fn drop_idle_copiers(&mut self, now: Duration) {
+        drop_idle(&mut self.copiers, now, |output| {
+            is_awaited(&self.pending, output)
+        });
+    }
+}
+
+fn is_awaited(pending: &[PendingScreencopy], output: &Output) -> bool {
+    pending.iter().any(|pending| pending.output == *output)
+}
+
+fn drop_idle(copiers: &mut Vec<OutputCopier>, now: Duration, is_awaited: impl Fn(&Output) -> bool) {
+    copiers.retain(|kept| now < kept.expiry() || is_awaited(&kept.output));
 }
 
 /// The buffer a capture of `placement`'s output needs, whole or `region`.
@@ -153,4 +202,76 @@ where
     // most one of them.
     let size = region.map_or(image, |region| region.size);
     Ok(drawn.map(|_| vec![Rectangle::from_size(size)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use smithay::output::{PhysicalProperties, Subpixel};
+
+    use super::*;
+
+    const MOMENT: Duration = Duration::from_millis(1);
+
+    fn output(name: &str) -> Output {
+        Output::new(
+            name.into(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        )
+    }
+
+    fn kept(screencopies: &Screencopies) -> Vec<String> {
+        let copiers = screencopies.copiers.iter();
+        copiers.map(|kept| kept.output.name()).collect()
+    }
+
+    #[test]
+    fn a_copier_goes_when_it_was_idle_for_its_lifetime() {
+        let mut screencopies = Screencopies::default();
+        let started = Duration::from_secs(100);
+        screencopies.copier(&output("early"), started);
+        screencopies.copier(&output("late"), started + MOMENT);
+        assert_eq!(screencopies.next_expiry(), Some(started + COPIER_LIFETIME));
+
+        screencopies.drop_idle_copiers(started + COPIER_LIFETIME - MOMENT);
+        assert_eq!(kept(&screencopies), ["early", "late"]);
+
+        screencopies.drop_idle_copiers(started + COPIER_LIFETIME);
+        assert_eq!(kept(&screencopies), ["late"]);
+
+        screencopies.drop_idle_copiers(started + COPIER_LIFETIME + MOMENT);
+        assert!(kept(&screencopies).is_empty());
+        assert_eq!(screencopies.next_expiry(), None);
+    }
+
+    #[test]
+    fn a_client_that_captures_repeatedly_keeps_its_copier() {
+        let mut screencopies = Screencopies::default();
+        let output = output("captured");
+        let pause = COPIER_LIFETIME - MOMENT;
+        for copy in 0..10 {
+            let now = pause * copy;
+            screencopies.copier(&output, now);
+            screencopies.drop_idle_copiers(now + pause);
+            assert_eq!(kept(&screencopies), ["captured"]);
+        }
+    }
+
+    #[test]
+    fn a_copier_with_a_waiting_frame_stays() {
+        let mut screencopies = Screencopies::default();
+        screencopies.copier(&output("idle"), Duration::ZERO);
+        screencopies.copier(&output("awaited"), Duration::ZERO);
+
+        let long_after = COPIER_LIFETIME * 100;
+        drop_idle(&mut screencopies.copiers, long_after, |output| {
+            output.name() == "awaited"
+        });
+        assert_eq!(kept(&screencopies), ["awaited"]);
+    }
 }
