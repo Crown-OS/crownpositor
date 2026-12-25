@@ -21,8 +21,7 @@ use rules::{Violation, violation};
 use world::World;
 
 /// Rules the shell is known to break. Fixing one means taking it out of here.
-const KNOWN: [&str; 4] = [
-    "focused-float-is-covered",
+const KNOWN: [&str; 3] = [
     "tiled-on-floating",
     "focus-direction-restores-minimized",
     "move-direction-does-nothing",

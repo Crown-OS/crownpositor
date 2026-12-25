@@ -15,11 +15,11 @@ use super::{
     clients::{Clients, Opening},
 };
 use crate::{
-    layout::WorkspaceMode,
+    layout::{SnapZone, WorkspaceMode},
     shell::{
         morph::IconOrigin,
         tile::{Tile, WindowState},
-        workspace::Workspace,
+        workspace::{Workspace, WorkspaceRef},
     },
     utils::id::WindowId,
 };
@@ -89,6 +89,10 @@ impl Desk {
             .collect())
     }
 
+    fn top(&self) -> anyhow::Result<Option<WindowId>> {
+        Ok(self.workspace()?.stacking_order().next().map(Tile::id))
+    }
+
     pub(super) fn frames(&mut self, count: usize) {
         for _ in 0..count {
             self.fixture.shell.advance_output_animations(
@@ -126,6 +130,82 @@ fn a_shortcut_leaves_one_fullscreen_window() -> anyhow::Result<()> {
         .window_under_on(output, Point::<f64, Logical>::from((900.0, 500.0)))
         .map(|(id, _)| id);
     assert_eq!(clicked, Some(windows[1]));
+    Ok(())
+}
+
+#[test]
+fn a_window_that_starts_to_float_comes_to_the_top() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let windows = desk.open_many(2)?;
+    for window in [windows[1], windows[0]] {
+        desk.fixture.shell.focus_window(window);
+        desk.fixture.shell.toggle_floating();
+        desk.fixture.shell.refresh();
+        assert_eq!(desk.top()?, Some(window));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_snapped_window_comes_to_the_top() -> anyhow::Result<()> {
+    for zone in [SnapZone::LeftHalf, SnapZone::RightHalf] {
+        let mut desk = Desk::new()?;
+        desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+        let windows = desk.open_many(2)?;
+        desk.fixture.shell.toggle_floating();
+        desk.fixture.shell.focus_window(windows[0]);
+        desk.fixture.shell.snap_focused(zone);
+        desk.fixture.shell.refresh();
+
+        assert_eq!(desk.top()?, Some(windows[0]), "{zone:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_focused_window_stays_on_top_of_a_workspace_that_starts_to_float() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let windows = desk.open_many(4)?;
+    for &window in windows.iter().rev() {
+        desk.fixture.shell.focus_window(window);
+    }
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    assert_eq!(desk.top()?, Some(windows[0]));
+
+    let area = desk.workspace()?.output_area();
+    desk.fixture
+        .shell
+        .minimize_window(windows[0], IconOrigin::bottom_of(area));
+    assert_eq!(desk.workspace()?.focus(), Some(windows[1]));
+    assert_eq!(desk.top()?, Some(windows[1]));
+
+    desk.close(windows[1])?;
+    assert_eq!(desk.workspace()?.focus(), Some(windows[2]));
+    assert_eq!(desk.top()?, Some(windows[2]));
+    Ok(())
+}
+
+#[test]
+fn a_window_from_a_removed_workspace_stays_behind_the_focused_one() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture
+        .shell
+        .set_workspace_mode(WorkspaceMode::Floating);
+    desk.open()?;
+    let removed = desk.workspace()?.id();
+    let output = desk.fixture.monitor(&desk.output)?.id();
+    desk.fixture.shell.create_workspace(output);
+    desk.fixture.shell.switch_workspace(WorkspaceRef::Index(1));
+    let focused = desk.open()?;
+    desk.fixture.shell.remove_workspace(output, removed);
+
+    assert_eq!(desk.workspace()?.len(), 2);
+    assert_eq!(desk.workspace()?.focus(), Some(focused));
+    assert_eq!(desk.top()?, Some(focused));
     Ok(())
 }
 
