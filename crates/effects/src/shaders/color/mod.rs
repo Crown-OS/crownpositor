@@ -110,6 +110,7 @@ mod tests {
     use crate::color::{
         pipeline::TransferKind,
         tone_map::{KNEE, OUTPUT_GAMMA},
+        transfer::{HLG_MIN_LUMA, HLG_MIN_SYSTEM_GAMMA},
     };
 
     #[test]
@@ -151,6 +152,10 @@ mod tests {
         let source = color_convert_source();
         assert!(source.contains(&format!("const float TONE_KNEE = {KNEE:?};")));
         assert!(source.contains(&format!("const float OUTPUT_GAMMA = {OUTPUT_GAMMA:?};")));
+        assert!(source.contains(&format!(
+            "const float HLG_MIN_SYSTEM_GAMMA = {HLG_MIN_SYSTEM_GAMMA:?};"
+        )));
+        assert!(source.contains(&format!("const float HLG_MIN_LUMA = {HLG_MIN_LUMA:?};")));
     }
 
     #[test]
