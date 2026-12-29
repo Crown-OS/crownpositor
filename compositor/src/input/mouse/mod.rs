@@ -438,6 +438,9 @@ impl State {
                 {
                     self.note_switch(SwitchMethod::Click, self.interaction_origin());
                     self.shell.focus_window(id);
+                    // A raise of the focused window tells no client anything,
+                    // so no commit would bring it to the screen.
+                    self.queue_redraw_at(location);
                 }
                 self.shell.focus_layer(None);
             }
