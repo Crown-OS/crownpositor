@@ -52,12 +52,12 @@ fn load_with_log() -> (Config, Vec<String>) {
 }
 
 #[test]
-fn only_a_file_that_does_not_parse_gives_a_warning() {
-    let directory = std::env::temp_dir().join(format!("crown-load-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+fn only_a_file_that_does_not_parse_gives_a_warning() -> io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let directory = scratch.path();
     let distro = directory.join("distro");
-    std::fs::create_dir_all(&distro).expect("create the distro defaults");
-    std::fs::write(distro.join("compositor.ron"), DISTRO_DEFAULTS).expect("write distro defaults");
+    std::fs::create_dir_all(&distro)?;
+    std::fs::write(distro.join("compositor.ron"), DISTRO_DEFAULTS)?;
     // SAFETY: this is the only test in the binary, and nothing else has been
     // spawned yet.
     unsafe {
@@ -70,10 +70,9 @@ fn only_a_file_that_does_not_parse_gives_a_warning() {
     assert!(log.is_empty(), "a missing file is normal: {log:#?}");
     assert!(config.compositor.focus_follows_mouse);
 
-    std::fs::create_dir_all(directory.join("user")).expect("create the user directory");
-    std::fs::write(path_for(Compositor::SECTION), UNCLOSED_LIST).expect("write compositor.ron");
-    std::fs::write(path_for(ContextAccess::SECTION), UNCLOSED_GRANTS)
-        .expect("write context_access.ron");
+    std::fs::create_dir_all(directory.join("user"))?;
+    std::fs::write(path_for(Compositor::SECTION), UNCLOSED_LIST)?;
+    std::fs::write(path_for(ContextAccess::SECTION), UNCLOSED_GRANTS)?;
 
     let (config, log) = load_with_log();
     let [compositor, context_access] = log.as_slice() else {
@@ -94,5 +93,5 @@ fn only_a_file_that_does_not_parse_gives_a_warning() {
     );
     assert_eq!(config.keybinds, Keybinds::default());
 
-    let _ = std::fs::remove_dir_all(&directory);
+    Ok(())
 }

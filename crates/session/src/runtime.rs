@@ -115,11 +115,84 @@ impl<State: 'static> TaskSender<State> {
         command.spawn()
     }
 
+    /// Starts a program whose exit nobody waits for, and gives its pid. The pool
+    /// waits for it, because an exited child stays a zombie until its parent does.
+    pub fn spawn_and_reap(&self, command: std::process::Command) -> std::io::Result<Option<u32>> {
+        let program = command.get_program().to_owned();
+        let mut child = self.spawn_process(&mut command.into())?;
+        let pid = child.id();
+        self.spawn(async move {
+            match child.wait().await {
+                Ok(status) => tracing::debug!(?program, %status, "exited"),
+                Err(err) => tracing::warn!(?program, %err, "cannot wait for a program"),
+            }
+        });
+        Ok(pid)
+    }
+
     /// Fire-and-forget async work that never needs the compositor state.
     pub fn spawn<F>(&self, future: F)
     where
         F: Future<Output = ()> + Send + 'static,
     {
         self.runtime.spawn(future);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    use anyhow::ensure;
+    use smithay::reexports::rustix::process::{Pid, getsid};
+
+    use super::*;
+    use crate::child::detach;
+
+    const REAPED_WITHIN: Duration = Duration::from_secs(10);
+    const POLL: Duration = Duration::from_millis(10);
+
+    fn tasks() -> anyhow::Result<TaskSender<()>> {
+        TaskSender::init(&calloop::EventLoop::try_new()?.handle())
+    }
+
+    #[test]
+    fn a_program_that_exits_leaves_no_zombie() -> anyhow::Result<()> {
+        let (stdin, keeps_it_running) = std::io::pipe()?;
+        let mut command = Command::new("cat");
+        command.stdin(stdin);
+        detach(&mut command);
+
+        let tasks = tasks()?;
+        let pid = tasks.spawn_and_reap(command)?.context("no pid")?;
+        let leader = Pid::from_raw(pid.try_into()?);
+        assert_eq!(getsid(leader).ok(), leader, "it has a session of its own");
+
+        drop(keeps_it_running);
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        let deadline = Instant::now() + REAPED_WITHIN;
+        while process.exists() {
+            ensure!(
+                Instant::now() < deadline,
+                "still a child: {}",
+                std::fs::read_to_string(process.join("stat"))?
+            );
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_is_an_error_at_once() -> anyhow::Result<()> {
+        let started = tasks()?.spawn_and_reap(Command::new("/nonexistent/program"));
+        assert_eq!(
+            started.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        Ok(())
     }
 }
