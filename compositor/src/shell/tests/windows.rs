@@ -6,7 +6,7 @@ use anyhow::Context;
 use smithay::{
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point},
+    utils::{Logical, Point, Rectangle},
 };
 use spacecontrol::interaction::Release;
 
@@ -15,7 +15,7 @@ use super::{
     clients::{Clients, Opening},
 };
 use crate::{
-    layout::WorkspaceMode,
+    layout::{Direction, LayoutOp, WorkspaceMode},
     shell::{
         morph::IconOrigin,
         tile::{Tile, WindowState},
@@ -77,6 +77,20 @@ impl Desk {
 
     pub(super) fn workspace(&self) -> anyhow::Result<&Workspace> {
         Ok(self.fixture.monitor(&self.output)?.active())
+    }
+
+    fn target(&self, id: WindowId) -> anyhow::Result<Rectangle<i32, Logical>> {
+        let tile = self.fixture.shell.tile(id).context("no such window")?;
+        Ok(tile.target())
+    }
+
+    fn minimize(&mut self, id: WindowId) -> anyhow::Result<()> {
+        let area = self.workspace()?.output_area();
+        self.fixture
+            .shell
+            .minimize_window(id, IconOrigin::bottom_of(area));
+        self.fixture.shell.refresh();
+        Ok(())
     }
 
     pub(super) fn fullscreen(&self) -> anyhow::Result<Vec<WindowId>> {
@@ -143,6 +157,49 @@ fn closing_a_window_does_not_focus_a_minimized_one() -> anyhow::Result<()> {
     desk.close(windows[2])?;
 
     assert_eq!(desk.workspace()?.focus(), Some(windows[0]));
+    Ok(())
+}
+
+#[test]
+fn moving_focus_skips_a_minimized_window() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let windows = desk.open_many(3)?;
+    desk.minimize(windows[1])?;
+    desk.fixture.shell.focus_window(windows[0]);
+
+    assert!(desk.fixture.shell.focus_direction(Direction::Right));
+    assert_eq!(desk.workspace()?.focus(), Some(windows[2]));
+    assert!(desk.fixture.shell.focus_direction(Direction::Left));
+    assert_eq!(desk.workspace()?.focus(), Some(windows[0]));
+    Ok(())
+}
+
+#[test]
+fn moving_a_window_swaps_it_with_the_next_visible_one() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let windows = desk.open_many(3)?;
+    desk.minimize(windows[1])?;
+    desk.fixture.shell.focus_window(windows[0]);
+    let (left, right) = (desk.target(windows[0])?, desk.target(windows[2])?);
+
+    assert!(desk.fixture.shell.move_focused(Direction::Right));
+    desk.fixture.shell.refresh();
+    assert_eq!(desk.target(windows[0])?, right);
+    assert_eq!(desk.target(windows[2])?, left);
+    Ok(())
+}
+
+#[test]
+fn a_minimized_window_does_not_count_for_the_master_column() -> anyhow::Result<()> {
+    let mut desk = Desk::new()?;
+    desk.fixture.shell.set_workspace_mode(WorkspaceMode::Tiling);
+    let windows = desk.open_many(2)?;
+    desk.minimize(windows[0])?;
+
+    let promote = LayoutOp::PromoteDemote(windows[1]);
+    assert!(!desk.fixture.shell.apply_layout_op(promote));
     Ok(())
 }
 
