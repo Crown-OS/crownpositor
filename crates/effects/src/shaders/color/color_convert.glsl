@@ -30,9 +30,12 @@ uniform float out_headroom;
 #define TF_ST2084_PQ      5
 #define TF_HLG            6
 #define TF_ST428          7
+#define TF_XVYCC          8
 
 const float TONE_KNEE = 0.75;
 const float OUTPUT_GAMMA = 2.2;
+const float HLG_MIN_SYSTEM_GAMMA = 1.0;
+const float HLG_MIN_LUMA = 1e-12;
 
 // A power curve mirrored through the origin, so a wide-gamut encoding's
 // negative channels stay negative instead of becoming NaN.
@@ -46,6 +49,15 @@ vec3 srgb_to_linear(vec3 v) {
         v / 12.92,
         pow((v + 0.055) / 1.055, vec3(2.4)),
         step(vec3(0.04045), v)
+    );
+}
+
+// IEC 61966-2-4.
+vec3 xvycc_to_linear(vec3 v) {
+    return mix(
+        v / 4.5,
+        pow((v + 0.099) / 1.099, vec3(1.0 / 0.45)),
+        step(vec3(0.081), v)
     );
 }
 
@@ -83,7 +95,8 @@ vec3 hlg_to_nits(vec3 v, float peak) {
     vec3 scene = hlg_to_scene(v);
     float luma = dot(scene, vec3(0.2627, 0.6780, 0.0593));
     float gamma = 1.2 + 0.42 * (log2(max(peak, 1.0) / 1000.0) / log2(10.0));
-    return scene * (peak * pow(max(luma, 0.0), gamma - 1.0));
+    gamma = max(gamma, HLG_MIN_SYSTEM_GAMMA);
+    return scene * (peak * pow(max(luma, HLG_MIN_LUMA), gamma - 1.0));
 }
 
 vec3 decode(vec3 v) {
@@ -107,6 +120,8 @@ vec3 decode(vec3 v) {
         return hlg_to_nits(v, tf_param);
     } else if (tf_kind == TF_ST428) {
         return (52.37 / 48.0) * pow(max(v, 0.0), vec3(2.6));
+    } else if (tf_kind == TF_XVYCC) {
+        return sign(v) * xvycc_to_linear(abs(v));
     }
     return v;
 }

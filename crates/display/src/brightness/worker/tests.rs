@@ -4,9 +4,11 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::*;
+use crate::brightness::device::CardNode;
 
 const LEFT: OutputId = OutputId::from_raw(1);
 const RIGHT: OutputId = OutputId::from_raw(2);
+const PANEL: OutputId = OutputId::from_raw(3);
 
 fn write(output: OutputId, raw: u32) -> Job {
     Job::Write {
@@ -22,6 +24,18 @@ fn read(output: OutputId, sequence: u64) -> Job {
         sequence,
         device: Device::Ddc { bus: 3, max: 100 },
     }
+}
+
+fn probe(output: OutputId) -> Job {
+    Job::Probe(ProbeTarget {
+        output,
+        card: CardNode {
+            major: 226,
+            minor: 0,
+        },
+        connector: "DP-1".to_owned(),
+        has_gamma: true,
+    })
 }
 
 /// Raw values in the order they reached the device.
@@ -130,6 +144,32 @@ fn reads_and_probes_are_never_merged() {
     assert!(queue.next().is_some());
     assert!(queue.next().is_some());
     assert!(queue.next().is_none());
+}
+
+#[test]
+fn a_write_runs_before_the_reads_and_probes_that_wait() {
+    let mut queue = JobQueue::default();
+    queue.push(probe(LEFT));
+    queue.push(read(LEFT, 1));
+    queue.push(probe(RIGHT));
+    queue.push(write(PANEL, 5));
+
+    let order: Vec<_> = std::iter::from_fn(|| queue.next())
+        .map(|job| match job {
+            Job::Probe(target) => ("probe", target.output),
+            Job::Write { output, .. } => ("write", output),
+            Job::Read { output, .. } => ("read", output),
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("write", PANEL),
+            ("probe", LEFT),
+            ("read", LEFT),
+            ("probe", RIGHT)
+        ]
+    );
 }
 
 #[test]

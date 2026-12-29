@@ -125,11 +125,19 @@ impl Request {
     }
 }
 
-/// Joins neighbouring steps of one control. Every other request keeps its
-/// place between them.
-fn merge_steps(mut requests: Vec<Request>) -> Vec<Request> {
-    requests.dedup_by(|next, previous| previous.absorb(next));
-    requests
+/// Read waiting steps just before each tool run. For an uninterrupted hold,
+/// only the run already in progress and one final batch can finish after
+/// release. A mute or a direction change starts a separate batch.
+fn merge_steps(
+    mut first: Request,
+    waiting: impl Iterator<Item = Request>,
+) -> (Request, Option<Request>) {
+    for next in waiting {
+        if !first.absorb(&next) {
+            return (first, Some(next));
+        }
+    }
+    (first, None)
 }
 
 /// The compositor's handle on the control worker.
@@ -163,22 +171,28 @@ impl Controls {
 
 async fn work(mut queue: UnboundedReceiver<Request>) {
     let mut osd = Osd::default();
+    let mut pending = None;
     loop {
-        let mut waiting = Vec::new();
-        if queue.recv_many(&mut waiting, usize::MAX).await == 0 {
-            return;
-        }
-        for request in merge_steps(waiting) {
-            let level = match request {
-                Request::Apply(control) => tokio::task::spawn_blocking(move || control.apply())
-                    .await
-                    .ok()
-                    .flatten(),
-                Request::Show(level) => Some(level),
-            };
-            if let Some(level) = level {
-                osd.show(level).await;
-            }
+        let first = match pending.take() {
+            Some(request) => request,
+            None => match queue.recv().await {
+                Some(request) => request,
+                None => return,
+            },
+        };
+        let count = queue.len();
+        let waiting = std::iter::from_fn(|| queue.try_recv().ok()).take(count);
+        let (request, next) = merge_steps(first, waiting);
+        pending = next;
+        let level = match request {
+            Request::Apply(control) => tokio::task::spawn_blocking(move || control.apply())
+                .await
+                .ok()
+                .flatten(),
+            Request::Show(level) => Some(level),
+        };
+        if let Some(level) = level {
+            osd.show(level).await;
         }
     }
 }
@@ -188,14 +202,33 @@ mod tests {
     use super::*;
 
     fn merged(controls: &[Control]) -> Vec<Control> {
-        let requests = controls.iter().copied().map(Request::Apply).collect();
-        merge_steps(requests)
-            .into_iter()
-            .filter_map(|request| match request {
-                Request::Apply(control) => Some(control),
-                Request::Show(_) => None,
-            })
-            .collect()
+        let mut requests = controls.iter().copied().map(Request::Apply);
+        let mut pending = requests.next();
+        let mut result = Vec::new();
+        while let Some(first) = pending {
+            let (batch, next) = merge_steps(first, &mut requests);
+            if let Request::Apply(control) = batch {
+                result.push(control);
+            }
+            pending = next;
+        }
+        result
+    }
+
+    #[test]
+    fn a_hold_queued_behind_a_mute_needs_one_final_run() {
+        let up = Control::Volume(Step(5));
+        let (_, pending) = merge_steps(
+            Request::Apply(Control::ToggleMute),
+            [Request::Apply(up)].into_iter(),
+        );
+        let Some(first) = pending else {
+            panic!("the mute consumed a volume step");
+        };
+        let repeats = [up; 12].into_iter().map(Request::Apply);
+        let (last, next) = merge_steps(first, repeats);
+        assert!(matches!(last, Request::Apply(Control::Volume(Step(65)))));
+        assert!(next.is_none());
     }
 
     #[test]
