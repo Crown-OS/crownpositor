@@ -14,6 +14,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
         wl_output::{self, WlOutput},
         wl_registry,
@@ -72,6 +73,7 @@ pub fn run(
     workspace: Option<u32>,
     fullscreen: Option<&Fullscreen>,
     decoration: Decoration,
+    animate: bool,
 ) -> anyhow::Result<()> {
     // The compositor reads WORKSPACE from the environment the process
     // started with, so a changed variable needs a fresh exec.
@@ -122,6 +124,9 @@ pub fn run(
             toplevel.set_fullscreen(fullscreen_output.as_ref());
         }
         surface.commit();
+        if animate {
+            surface.frame(&handle, index);
+        }
         state.windows.push(Window {
             surface,
             toplevel,
@@ -265,6 +270,25 @@ impl Dispatch<XdgSurface, usize> for Windows {
             {
                 window.toplevel.set_fullscreen(Some(&output));
             }
+        }
+    }
+}
+
+impl Dispatch<WlCallback, usize> for Windows {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        index: &usize,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            println!("frame {index}");
+            let surface = &state.windows[*index].surface;
+            surface.frame(handle, *index);
+            surface.damage_buffer(0, 0, 32, 32);
+            surface.commit();
         }
     }
 }

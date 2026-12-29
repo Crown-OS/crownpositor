@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run -p compositor --example multi_monitor_probe -- spawn 2 --app-id probe [--workspace 2] \
-//!     [--fullscreen-on OUTPUT | --fullscreen-later-on OUTPUT] [--decoration server]
+//!     [--fullscreen-on OUTPUT | --fullscreen-later-on OUTPUT] [--decoration server] [--animate]
 //! cargo run -p compositor --example multi_monitor_probe -- placements
 //! cargo run -p compositor --example multi_monitor_probe -- move APP_ID_OR_WINDOW OUTPUT
 //! cargo run -p compositor --example multi_monitor_probe -- workspaces
@@ -16,6 +16,7 @@
 //! `--fullscreen-on` asks for fullscreen on OUTPUT before the window maps,
 //! `--fullscreen-later-on` once it has drawn its first frame. `--decoration
 //! server` asks the compositor to draw the title bar, which a drag can hold.
+//! `--animate` requests a new frame on each callback and prints the window index.
 //!
 //! `placements` and `move` bind `crownos_window_control_manager_v1`, `mode` binds
 //! `crownos_workspace_mode_manager_v1`, `info` binds
@@ -44,6 +45,7 @@ enum Command {
         workspace: Option<u32>,
         fullscreen: Option<Fullscreen>,
         decoration: Decoration,
+        animate: bool,
     },
     Placements,
     Move {
@@ -66,7 +68,7 @@ enum Command {
 
 fn parse(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<Command> {
     let usage = "usage: multi_monitor_probe spawn N --app-id X [--workspace K] \
-        [--fullscreen-on OUTPUT | --fullscreen-later-on OUTPUT] [--decoration server] | placements \
+        [--fullscreen-on OUTPUT | --fullscreen-later-on OUTPUT] [--decoration server] [--animate] | placements \
         | move APP_ID_OR_WINDOW OUTPUT | workspaces | mode [OUTPUT [tiling|floating]] | info [SECONDS] \
         | brightness [OUTPUT [LEVEL[,LEVEL...]|refresh]]";
     match arguments.next().as_deref() {
@@ -80,7 +82,12 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<Command>
             let mut workspace = None;
             let mut fullscreen = None;
             let mut decoration = Decoration::Client;
+            let mut animate = false;
             while let Some(flag) = arguments.next() {
+                if flag == "--animate" {
+                    animate = true;
+                    continue;
+                }
                 let value = arguments
                     .next()
                     .with_context(|| format!("{flag} needs a value"))?;
@@ -107,6 +114,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<Command>
                 workspace,
                 fullscreen,
                 decoration,
+                animate,
             })
         }
         Some("placements") => Ok(Command::Placements),
@@ -147,7 +155,15 @@ fn main() -> anyhow::Result<()> {
             workspace,
             fullscreen,
             decoration,
-        } => spawn::run(count, &app_id, workspace, fullscreen.as_ref(), decoration),
+            animate,
+        } => spawn::run(
+            count,
+            &app_id,
+            workspace,
+            fullscreen.as_ref(),
+            decoration,
+            animate,
+        ),
         Command::Placements => placements::run(),
         Command::Move { window, output } => move_to_output::run(&window, &output),
         Command::Workspaces => workspaces::run(),

@@ -12,8 +12,6 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 
-/// Never the user's own config: a nested disable would be saved there.
-const SCRATCH: &str = "/tmp/crownos-nested-m0";
 const NESTED_SOCKET: &str = "wayland-1";
 const STARTUP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
@@ -31,6 +29,8 @@ impl Drop for KilledOnDrop {
 struct Session {
     runtime: PathBuf,
     probe: PathBuf,
+    _compositor: KilledOnDrop,
+    _scratch: tempfile::TempDir,
 }
 
 impl Session {
@@ -57,9 +57,7 @@ fn wait_until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> anyhow::Re
     bail!("timed out waiting for {what}")
 }
 
-#[test]
-#[ignore = "needs a host Wayland display"]
-fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
+fn start_session() -> anyhow::Result<Session> {
     let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
     let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
     let host_socket = Path::new(&host_runtime).join(host_display);
@@ -74,9 +72,9 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         "build the probe first: cargo build --example multi_monitor_probe"
     );
 
-    let scratch = Path::new(SCRATCH).join(std::process::id().to_string());
-    let runtime = scratch.join("run");
-    let config = scratch.join("config");
+    let scratch = tempfile::tempdir()?;
+    let runtime = scratch.path().join("run");
+    let config = scratch.path().join("config");
     std::fs::create_dir_all(&runtime)?;
     std::fs::create_dir_all(&config)?;
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))?;
@@ -88,7 +86,7 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         ),
     )?;
 
-    let _compositor = KilledOnDrop(
+    let compositor = KilledOnDrop(
         Command::new(&compositor)
             .env("CROWN_BACKEND", "winit")
             .env("CROWN_NESTED_OUTPUTS", "2")
@@ -106,7 +104,18 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         runtime.join(NESTED_SOCKET).exists().then_some(())
     })?;
 
-    let session = Session { runtime, probe };
+    Ok(Session {
+        runtime,
+        probe,
+        _compositor: compositor,
+        _scratch: scratch,
+    })
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
+    let session = start_session()?;
     let _windows = KilledOnDrop(
         session
             .probe()
@@ -126,6 +135,47 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
     for line in &placements {
         assert!(line.contains(" output=winit-1 "), "{line}");
     }
-    let _ = std::fs::remove_dir_all(&scratch);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn a_window_keeps_drawing_after_moving_between_equal_outputs() -> anyhow::Result<()> {
+    let session = start_session()?;
+    let log = session.runtime.join("animation.log");
+    let _window = KilledOnDrop(
+        session
+            .probe()
+            .args(["spawn", "1", "--app-id", APP_ID, "--animate"])
+            .stdout(std::fs::File::create(&log)?)
+            .spawn()?,
+    );
+    let count = || -> std::io::Result<usize> {
+        Ok(std::fs::read_to_string(&log)?
+            .lines()
+            .filter(|line| *line == "frame 0")
+            .count())
+    };
+    for (step, monitor) in ["winit-1", "winit-2", "winit-1"].into_iter().enumerate() {
+        if step != 0 {
+            let moved = session.probe().args(["move", APP_ID, monitor]).output()?;
+            ensure!(moved.status.success(), "move to {monitor} failed");
+        }
+        wait_until(monitor, || {
+            let placement = session.probe().arg("placements").output().ok()?;
+            String::from_utf8_lossy(&placement.stdout)
+                .lines()
+                .any(|line| line.contains(&format!("app_id={APP_ID} output={monitor} ")))
+                .then_some(())
+        })?;
+        // Count only frames after the move animation. A hidden window gets
+        // at most one callback per second.
+        sleep(Duration::from_secs(1));
+        let before = count()?;
+        sleep(Duration::from_secs(2));
+        let frames = count()?.saturating_sub(before);
+        println!("{monitor} delivered {frames} callbacks in two seconds");
+        ensure!(frames > 5, "the window stopped drawing on {monitor}");
+    }
     Ok(())
 }
