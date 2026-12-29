@@ -38,9 +38,12 @@ def run(root):
     config.mkdir()
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root), CROWN_CONFIG_DIR=str(config))
     env.pop("WORKSPACE", None)
-    last_step = 60
+    last_step = 68
+    trace = root / "compositor.log"
     settings = {
         "WAYLAND_DISPLAY": str(host),
+        "RUST_LOG": "warn,compositor::backend::debug_frames=info",
+        "NO_COLOR": "1",
         "CROWN_BACKEND": "winit",
         "CROWN_NESTED_OUTPUTS": "1",
         "CROWN_DEBUG_FRAMES": str(root),
@@ -52,7 +55,8 @@ def run(root):
         "CROWN_DEBUG_SCRIPT": f"5:overview,16:overview,31:ws@1,45:ws@0,{last_step}:snap",
     }
     with ExitStack() as stack:
-        app = subprocess.Popen([target / "compositor"], env=env | settings)
+        output = stack.enter_context(trace.open("wb"))
+        app = subprocess.Popen([target / "compositor"], env=env | settings, stdout=output)
         stack.callback(stop, app)
         wait_for((root / "wayland-1").is_socket, [app])
         probe = subprocess.Popen(
@@ -67,8 +71,8 @@ def run(root):
             [app, probe],
         )
 
-    pairs = compare_frames(root)
-    print(f"{pairs} incremental frames matched full repaints")
+    pairs, partial = compare_frames(root, trace.read_text(), last_step, minimum_partial=10)
+    print(f"{pairs} incremental frames matched full repaints, including {partial} partial repaints")
 
 
 if __name__ == "__main__":

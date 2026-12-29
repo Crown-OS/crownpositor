@@ -30,7 +30,7 @@ cargo build --workspace --release --locked
 
 To check the compositor without a desktop session, install Weston with its
 headless backend, Mesa with software rendering, D-Bus and GNU coreutils.
-Allow 300 MiB for the frame pairs in `/tmp`. Run
+Allow 350 MiB for the frame pairs in `/tmp`. Run
 
 ```sh
 python3 -B -m unittest discover -s scripts -p test_frame_check.py
@@ -52,9 +52,10 @@ python3 scripts/check-frames.py
 ```
 
 The frame check launches a private nested compositor and two windows. It
-opens and closes the overview and switches workspaces over 60 fixed steps.
-It compares each emitted incremental image with a full repaint. Steps with
-no damage produce no pair. Set `LIBGL_ALWAYS_SOFTWARE=1` to exercise Mesa's
+opens and closes the overview and switches workspaces over 68 fixed steps.
+It checks each frame in the render log against a full repaint. At least
+ten frames must redraw only part of a reused buffer. Steps with no damage
+produce no pair. Set `LIBGL_ALWAYS_SOFTWARE=1` to exercise Mesa's
 software renderer. Use a small host resolution for this check since it saves
 pairs of uncompressed RGB images in a temporary directory.
 
