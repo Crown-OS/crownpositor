@@ -44,6 +44,39 @@ impl Session {
             .stderr(Stdio::null());
         command
     }
+
+    fn wait_for_window(&self, app_id: &str, monitor: &str) -> anyhow::Result<String> {
+        let expected = format!("app_id={app_id} output={monitor} ");
+        wait_until(&expected, || {
+            let placement = self.probe().arg("placements").output().ok()?;
+            String::from_utf8_lossy(&placement.stdout)
+                .lines()
+                .find(|line| line.contains(&expected))
+                .map(str::to_owned)
+        })
+    }
+
+    fn move_window(&self, app_id: &str, monitor: &str) -> anyhow::Result<String> {
+        let moved = self.probe().args(["move", app_id, monitor]).output()?;
+        ensure!(moved.status.success(), "move to {monitor} failed");
+        self.wait_for_window(app_id, monitor)
+    }
+
+    fn animate(&self) -> anyhow::Result<KilledOnDrop> {
+        Ok(KilledOnDrop(
+            self.probe()
+                .args(["spawn", "1", "--app-id", APP_ID, "--animate"])
+                .stdout(std::fs::File::create(self.runtime.join("animation.log"))?)
+                .spawn()?,
+        ))
+    }
+
+    fn frames(&self) -> std::io::Result<usize> {
+        Ok(std::fs::read_to_string(self.runtime.join("animation.log"))?
+            .lines()
+            .filter(|line| *line == "frame 0")
+            .count())
+    }
 }
 
 fn wait_until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> anyhow::Result<T> {
@@ -142,40 +175,65 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
 #[ignore = "needs a host Wayland display"]
 fn a_window_keeps_drawing_after_moving_between_equal_outputs() -> anyhow::Result<()> {
     let session = start_session()?;
-    let log = session.runtime.join("animation.log");
-    let _window = KilledOnDrop(
-        session
-            .probe()
-            .args(["spawn", "1", "--app-id", APP_ID, "--animate"])
-            .stdout(std::fs::File::create(&log)?)
-            .spawn()?,
-    );
-    let count = || -> std::io::Result<usize> {
-        Ok(std::fs::read_to_string(&log)?
-            .lines()
-            .filter(|line| *line == "frame 0")
-            .count())
-    };
+    let _window = session.animate()?;
+    session.wait_for_window(APP_ID, "winit-1")?;
     for (step, monitor) in ["winit-1", "winit-2", "winit-1"].into_iter().enumerate() {
         if step != 0 {
-            let moved = session.probe().args(["move", APP_ID, monitor]).output()?;
-            ensure!(moved.status.success(), "move to {monitor} failed");
+            session.move_window(APP_ID, monitor)?;
         }
-        wait_until(monitor, || {
-            let placement = session.probe().arg("placements").output().ok()?;
-            String::from_utf8_lossy(&placement.stdout)
-                .lines()
-                .any(|line| line.contains(&format!("app_id={APP_ID} output={monitor} ")))
-                .then_some(())
-        })?;
         // Count only frames after the move animation. A hidden window gets
         // at most one callback per second.
         sleep(Duration::from_secs(1));
-        let before = count()?;
+        let before = session.frames()?;
         sleep(Duration::from_secs(2));
-        let frames = count()?.saturating_sub(before);
+        let frames = session.frames()?.saturating_sub(before);
         println!("{monitor} delivered {frames} callbacks in two seconds");
         ensure!(frames > 5, "the window stopped drawing on {monitor}");
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn a_tiled_window_receives_callbacks_during_a_resize_on_another_output() -> anyhow::Result<()> {
+    const NEIGHBOR: &str = "nested-tile-neighbor";
+    let session = start_session()?;
+    for monitor in ["winit-1", "winit-2"] {
+        let mode = session.probe().args(["mode", monitor, "tiling"]).output()?;
+        ensure!(mode.status.success(), "cannot enable tiling on {monitor}");
+    }
+    let _neighbor = KilledOnDrop(
+        session
+            .probe()
+            .args(["spawn", "1", "--app-id", NEIGHBOR])
+            .spawn()?,
+    );
+    session.wait_for_window(NEIGHBOR, "winit-1")?;
+    session.move_window(NEIGHBOR, "winit-2")?;
+    let _window = session.animate()?;
+    let initial = session.wait_for_window(APP_ID, "winit-1")?;
+    wait_until("initial callbacks", || {
+        (session.frames().ok()? >= 10).then_some(())
+    })?;
+
+    let moved = session.move_window(APP_ID, "winit-2")?;
+    fn window_size(line: &str) -> anyhow::Result<&str> {
+        line.split_whitespace()
+            .find_map(|field| field.strip_prefix("rect="))
+            .and_then(|rect| rect.rsplit_once(','))
+            .map(|(_, size)| size)
+            .context("missing window size")
+    }
+    ensure!(
+        window_size(&moved)? != window_size(&initial)?,
+        "window did not resize"
+    );
+    // The resize effect can last over half a second. The client needs
+    // callbacks while it is active to supply a frame at the new size.
+    let before = session.frames()?;
+    sleep(Duration::from_millis(300));
+    let frames = session.frames()?.saturating_sub(before);
+    println!("received {frames} callbacks while resizing");
+    ensure!(frames >= 2, "frame callbacks stalled during resize");
     Ok(())
 }

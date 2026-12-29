@@ -269,8 +269,11 @@ pub fn send_frame_callbacks(
 ) {
     let now = common.start_time.elapsed();
     let throttle = Some(OCCLUDED_FRAME_THROTTLE);
-    send_frames_on_output(shell, output, now, throttle, |surface, data| {
-        let primary = surface_primary_scanout_output(surface, data);
+    send_frames_on_output(shell, output, now, throttle, |surface, data, resizing| {
+        // A transfer clears the previous output. The resize canvas hides
+        // the live surface until the client draws at the new size.
+        let primary = surface_primary_scanout_output(surface, data)
+            .or_else(|| resizing.then(|| output.clone()));
         if primary.is_none() && callbacks_waiting(data) {
             idle_callbacks::schedule(common, output);
         }
@@ -287,7 +290,7 @@ pub fn send_frame_callbacks(
 /// before the output goes: its layer surfaces get closed and no later frame
 /// on it would answer them, so a client blocked on one would wait forever.
 pub fn send_last_frame_callbacks(shell: &Shell, output: &Output, now: Duration) {
-    send_frames_on_output(shell, output, now, None, |_, _| Some(output.clone()));
+    send_frames_on_output(shell, output, now, None, |_, _, _| Some(output.clone()));
 }
 
 fn send_frames_on_output<F>(
@@ -295,16 +298,28 @@ fn send_frames_on_output<F>(
     output: &Output,
     now: Duration,
     throttle: Option<Duration>,
-    primary_scanout_output: F,
+    primary_for: F,
 ) where
-    F: FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+    F: Fn(&WlSurface, &SurfaceData, bool) -> Option<Output> + Copy,
 {
     if let Some(monitor) = shell.monitor(output) {
-        for tile in monitor.workspaces().iter().flat_map(Workspace::tiles) {
-            tile.window()
-                .send_frame(output, now, throttle, primary_scanout_output);
+        let visible = !monitor.is_hidden() && !shell.session_lock.is_active();
+        for (index, workspace) in monitor.workspaces().iter().enumerate() {
+            let active = visible && index == monitor.active_index();
+            for tile in workspace.tiles() {
+                let resizing = active
+                    && tile.resize_blur().strength() > 0.0
+                    && tile.is_shown()
+                    && workspace.fullscreen().is_none_or(|id| id == tile.id());
+                tile.window()
+                    .send_frame(output, now, throttle, |surface, data| {
+                        primary_for(surface, data, resizing)
+                    });
+            }
         }
     }
+    let primary_scanout_output =
+        |surface: &WlSurface, data: &SurfaceData| primary_for(surface, data, false);
     for layer in layer_map_for_output(output).layers() {
         layer.send_frame(output, now, throttle, primary_scanout_output);
     }
