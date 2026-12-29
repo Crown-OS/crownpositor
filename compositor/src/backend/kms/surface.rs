@@ -899,9 +899,8 @@ fn render_surface(
         late = surface.frame_clock.now() > target_presentation_time,
         "frame prepared"
     );
-    let now = common.start_time.elapsed();
     let cycle = surface.current_refresh_cycle();
-    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, common, cycle);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
 
     if outcome == RenderOutcome::Submitted {
@@ -1134,8 +1133,7 @@ fn start_refresh_cycle(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
     }
     let cycle = surface.current_refresh_cycle();
     let mut released = ReleasedClients::default();
-    let now = common.start_time.elapsed();
-    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, common, cycle);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
     state.clear_blockers(released);
 }

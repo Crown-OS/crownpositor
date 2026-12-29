@@ -197,10 +197,11 @@ fn main() -> anyhow::Result<()> {
     let afterwards = probe.count_callbacks(&mut queue, AFTERWARDS, |_| {})?;
 
     println!(
-        "refused_buffers={} captures={} callbacks_while_captured={captured} refreshes={} callbacks_afterwards={afterwards} backwards={}",
+        "refused_buffers={} captures={} callbacks_while_captured={captured} refreshes={} callbacks_afterwards={afterwards} idle_seconds={} backwards={}",
         probe.refused_buffers,
         probe.captures,
         probe.refresh / 1000 * CAPTURE_TIME.as_secs() as i32,
+        AFTERWARDS.as_secs(),
         probe.callbacks.backwards
     );
     Ok(())

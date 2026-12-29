@@ -133,10 +133,9 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         debug_frames::rebind(renderer, &framebuffer);
     }
 
-    let now = common.start_time.elapsed();
     for viewport in drawn.iter().filter_map(|index| winit.viewports.get(*index)) {
         let cycle = RefreshCycle::next();
-        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, now, cycle);
+        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, common, cycle);
         present::signal_fifo_barriers(
             scene.shell,
             &viewport.output,

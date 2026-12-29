@@ -2,6 +2,8 @@
 //! presentation feedback, FIFO and commit-timing barriers, and the record of
 //! which output each surface is mainly shown on, which all of those key off.
 
+mod idle_callbacks;
+
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -37,7 +39,7 @@ use smithay::{
 use crate::{
     rendering::cursor::Cursor,
     shell::{Shell, tile::Tile, workspace::Workspace},
-    state::State,
+    state::{CommonState, State},
 };
 
 /// How often a surface nobody can see still hears a frame callback: enough to
@@ -95,16 +97,19 @@ struct LastAnswered {
     barrier: AtomicU64,
 }
 
-/// Whether frame callbacks may go to a surface now. Only callbacks that wait
-/// use up the cycle, so the first commit after a pause is answered at once.
-fn may_answer_callbacks(data: &SurfaceData, cycle: RefreshCycle) -> bool {
-    let waiting = !data
+fn callbacks_waiting(data: &SurfaceData) -> bool {
+    !data
         .cached_state
         .get::<SurfaceAttributes>()
         .current()
         .frame_callbacks
-        .is_empty();
-    waiting
+        .is_empty()
+}
+
+/// Whether frame callbacks may go to a surface now. Only callbacks that wait
+/// use up the cycle, so the first commit after a pause is answered at once.
+fn may_answer_callbacks(data: &SurfaceData, cycle: RefreshCycle) -> bool {
+    callbacks_waiting(data)
         && cycle.claim(
             &data
                 .data_map
@@ -259,13 +264,17 @@ pub fn send_frame_callbacks(
     shell: &Shell,
     output: &Output,
     cursor: &Cursor,
-    now: Duration,
+    common: &CommonState,
     cycle: RefreshCycle,
 ) {
+    let now = common.start_time.elapsed();
     let throttle = Some(OCCLUDED_FRAME_THROTTLE);
     send_frames_on_output(shell, output, now, throttle, |surface, data| {
-        surface_primary_scanout_output(surface, data)
-            .filter(|primary| primary != output || may_answer_callbacks(data, cycle))
+        let primary = surface_primary_scanout_output(surface, data);
+        if primary.is_none() && callbacks_waiting(data) {
+            idle_callbacks::schedule(common, output);
+        }
+        primary.filter(|primary| primary != output || may_answer_callbacks(data, cycle))
     });
     // A client's cursor surface is in neither the shell model nor the layer
     // map, so it needs its own callback or an animated cursor draws once.
