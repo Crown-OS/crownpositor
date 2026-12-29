@@ -222,6 +222,7 @@ mod tests {
             (TransferKind::St2084Pq, "#define TF_ST2084_PQ      5"),
             (TransferKind::Hlg, "#define TF_HLG            6"),
             (TransferKind::St428, "#define TF_ST428          7"),
+            (TransferKind::Xvycc, "#define TF_XVYCC          8"),
         ] {
             assert!(
                 source.contains(define),

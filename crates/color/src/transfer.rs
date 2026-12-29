@@ -48,7 +48,8 @@ fn named_eotf(transfer: NamedTransferFunction, signal: f64) -> f64 {
         // The two sRGB spellings and the honestly-named one are the same
         // IEC 61966-2-1 curve; `ext_srgb` extends it through the origin.
         Tf::Srgb | Tf::CompoundPower2_4 => srgb(signal),
-        Tf::ExtSrgb | Tf::Xvycc => mirrored(signal, srgb),
+        Tf::ExtSrgb => mirrored(signal, srgb),
+        Tf::Xvycc => mirrored(signal, xvycc),
         Tf::St2084Pq => pq(signal),
         Tf::St428 => st428(signal),
         // Scene light; the display-light conversion needs every channel.
@@ -74,7 +75,8 @@ fn named_inverse_eotf(transfer: NamedTransferFunction, light: f64) -> f64 {
         Tf::Bt1886 => power(light, 1.0 / 2.4),
         Tf::St240 => st240_inverse(light),
         Tf::Srgb | Tf::CompoundPower2_4 => srgb_inverse(light),
-        Tf::ExtSrgb | Tf::Xvycc => mirrored(light, srgb_inverse),
+        Tf::ExtSrgb => mirrored(light, srgb_inverse),
+        Tf::Xvycc => mirrored(light, xvycc_inverse),
         Tf::St2084Pq => pq_inverse(light),
         Tf::St428 => st428_inverse(light),
         Tf::Hlg => hlg_scene_inverse(light),
@@ -109,6 +111,23 @@ fn srgb_inverse(light: f64) -> f64 {
         light * 12.92
     } else {
         1.055 * light.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// IEC 61966-2-4, the BT.709 curve.
+fn xvycc(signal: f64) -> f64 {
+    if signal < 0.081 {
+        signal / 4.5
+    } else {
+        ((signal + 0.099) / 1.099).powf(1.0 / 0.45)
+    }
+}
+
+fn xvycc_inverse(light: f64) -> f64 {
+    if light < 0.018 {
+        light * 4.5
+    } else {
+        1.099 * light.powf(0.45) - 0.099
     }
 }
 
@@ -366,6 +385,23 @@ mod tests {
                 "{curve:?} must be odd about the origin"
             );
         }
+    }
+
+    #[test]
+    fn xvycc_follows_iec_61966_2_4() {
+        let transfer = TransferFunction::Named(NamedTransferFunction::Xvycc);
+        for light in [0.018, 0.1, 0.5, 1.0] {
+            let signal = 1.099 * f64::powf(light, 0.45) - 0.099;
+            assert!((eotf(transfer, signal) - light).abs() < 1e-9);
+            assert!((eotf(transfer, -signal) + light).abs() < 1e-9);
+        }
+        assert!((eotf(transfer, 0.045) - 0.01).abs() < 1e-12);
+
+        // The rounded constants of the standard leave a small gap between the
+        // two segments.
+        let below = eotf(transfer, 0.081 - 1e-9);
+        let above = eotf(transfer, 0.081);
+        assert!((below - above).abs() < 1e-4, "{below} then {above}");
     }
 
     #[test]
