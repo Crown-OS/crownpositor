@@ -41,8 +41,8 @@ impl WindowControlHandler for State {
         if self.shell.focus_window(id) {
             self.report_window_switch(SwitchMethod::WindowControl, ORIGIN);
             self.shell.switch_to_workspace_of(id);
-            self.settle_shell();
         }
+        self.settle_shell();
     }
 
     fn close_window(&mut self, key: WindowKey) {

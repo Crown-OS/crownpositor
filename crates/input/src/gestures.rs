@@ -298,14 +298,15 @@ mod tests {
     }
 
     #[test]
-    fn a_flick_that_rests_before_the_lift_snaps_back() {
+    fn a_flick_that_rests_before_the_lift_snaps_back() -> Result<(), &'static str> {
         let mut state = started(4);
         let step = COMMIT_DISTANCE * 0.2;
         state.update((step, 0.0), ms(5));
         state.update((step, 0.0), ms(10));
-        let release = state.end(false, ms(160)).expect("a gesture was running");
+        let release = state.end(false, ms(160)).ok_or("no gesture")?;
         assert_eq!(release.velocity, 0.0);
         assert_eq!(release.gesture, None);
+        Ok(())
     }
 
     #[test]
