@@ -26,7 +26,24 @@ cargo test --workspace --locked
 cargo build --workspace --release --locked
 ```
 
-The nested tests are opt-in. With a host Wayland display, run
+## Nested display checks
+
+To check the compositor without a desktop session, install Weston with its
+headless backend, Mesa with software rendering, D-Bus and GNU coreutils.
+Allow 300 MiB for the frame pairs in `/tmp`. Run
+
+```sh
+python3 -B -m unittest discover -s scripts -p test_frame_check.py
+python3 scripts/check-nested.py
+```
+
+The second command builds the probes. It starts a private Weston display
+and runs the monitor, input, capture and session tests on it. The monitor
+test counts frame callbacks as a window moves between two equal displays.
+The last check compares each pair of images. It rejects missing images and
+incomplete writes, even if the two files contain the same bytes.
+
+To run just the monitor and frame checks on a host Wayland display, run
 
 ```sh
 cargo build -p compositor --bin compositor --example multi_monitor_probe
