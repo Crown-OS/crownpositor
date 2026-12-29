@@ -253,7 +253,11 @@ impl State {
     /// output comes or goes, so it takes the change now.
     pub(crate) fn schedule_persist(&mut self) {
         let mut compositor = std::mem::take(&mut self.config.current.compositor);
-        self.record_output_config(&mut compositor);
+        self.derive_output_settings(&mut compositor);
+        if let Some(layout) = self.current_output_layout() {
+            replace_layout(&mut compositor.output_layouts, layout.clone());
+            replace_layout(&mut self.config.pending_layouts, layout);
+        }
         self.config.current.compositor = compositor;
 
         if let Some(token) = self.config.persist.take() {
@@ -292,11 +296,15 @@ impl State {
     /// writing from memory would silently discard hand-edited sections.
     fn persist_output_config(&mut self) {
         let saved = config::edit_section(Compositor::SECTION, |on_disk: &mut Compositor| {
-            self.record_output_config(on_disk);
+            self.derive_output_settings(on_disk);
+            for layout in &self.config.pending_layouts {
+                replace_layout(&mut on_disk.output_layouts, layout.clone());
+            }
         });
 
         match saved {
             Ok(on_disk) => {
+                self.config.pending_layouts.clear();
                 // The watcher suppresses the echo of our own write by content
                 // hash, so this will not come back as a config change; keeping
                 // the in-memory copy in step is what stops the next write from
@@ -306,12 +314,6 @@ impl State {
             }
             Err(err) => tracing::warn!(%err, "failed to persist the output configuration"),
         }
-    }
-
-    fn record_output_config(&self, compositor: &mut Compositor) {
-        self.derive_output_settings(compositor);
-        compositor.output_layouts =
-            self.derive_output_layouts(std::mem::take(&mut compositor.output_layouts));
     }
 
     /// Per-monitor settings, merged onto whatever the file already had.
@@ -352,14 +354,14 @@ impl State {
     ///
     /// Left alone while the closed lid keeps the panel off: the monitors
     /// are placed for the lid, not the way the user arranged them.
-    fn derive_output_layouts(&self, existing: Vec<OutputLayout>) -> Vec<OutputLayout> {
+    fn current_output_layout(&self) -> Option<OutputLayout> {
         let nested = NestedPersistence::from_environment();
         let present = self.output_set();
         if present.is_empty() || !self.clamshell.suppressed().is_empty() {
-            return existing;
+            return None;
         }
 
-        let layout = OutputLayout {
+        Some(OutputLayout {
             positions: self
                 .shell
                 .persisted_monitors(nested)
@@ -377,16 +379,7 @@ impl State {
                 .map(|head| head.identity.clone())
                 .collect(),
             heads: present,
-        };
-
-        // Replace the arrangement for this exact set and leave every other
-        // profile alone — that is the whole point of keying on the set.
-        let mut layouts: Vec<OutputLayout> = existing
-            .into_iter()
-            .filter(|existing| !existing.matches(&layout.heads))
-            .collect();
-        layouts.push(layout);
-        layouts
+        })
     }
 
     /// The persisted heads that are off, less the panel the closed lid
@@ -598,6 +591,22 @@ impl State {
 
         self.queue_redraw();
     }
+}
+
+/// A disabled output keeps its last position for the next time it is lit.
+/// Other monitor sets have independent arrangements.
+fn replace_layout(layouts: &mut Vec<OutputLayout>, mut layout: OutputLayout) {
+    if let Some(previous) = layouts.iter().find(|old| old.matches(&layout.heads)) {
+        for name in &layout.disabled {
+            if layout.position_of(name).is_none()
+                && let Some((x, y)) = previous.position_of(name)
+            {
+                layout.positions.push((name.clone(), x, y));
+            }
+        }
+    }
+    layouts.retain(|old| !old.matches(&layout.heads));
+    layouts.push(layout);
 }
 
 /// Keeps a software level in its entry. Backlights and DDC/CI monitors keep
@@ -841,10 +850,47 @@ fn description(config: &OutputConfig) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::{
         brightness::{FULL, software_level},
         shell::output_kind::OutputKind,
     };
+
+    #[test]
+    fn disabling_an_output_preserves_its_position_across_both_writes() {
+        let enabled = OutputLayout {
+            heads: vec!["A".into(), "B".into()],
+            positions: vec![("A".into(), 0, 0), ("B".into(), 700, 0)],
+            disabled: vec![],
+        };
+        let mut saved = Vec::new();
+        replace_layout(&mut saved, enabled.clone());
+        let disabled = OutputLayout {
+            positions: vec![("A".into(), 0, 0)],
+            disabled: vec!["B".into()],
+            ..enabled
+        };
+        replace_layout(&mut saved, disabled);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].position_of("B"), Some((700, 0)));
+    }
+
+    #[test]
+    fn a_pending_layout_survives_a_change_of_monitor_set() {
+        let mut pending = Vec::new();
+        for heads in [vec!["A".into()], vec!["A".into(), "B".into()]] {
+            replace_layout(
+                &mut pending,
+                OutputLayout {
+                    heads,
+                    positions: vec![("A".into(), 700, 0)],
+                    disabled: vec![],
+                },
+            );
+        }
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].position_of("A"), Some((700, 0)));
+    }
 
     fn mode(width: i32, height: i32, refresh: i32) -> Mode {
         Mode {
