@@ -1052,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_head_is_switched_on_with_its_configured_settings() {
+    fn a_disabled_head_is_switched_on_with_its_configured_settings() -> Result<(), Rejection> {
         let disabled = disabled_head(modes(), Some(0));
         let setting = OutputSetting {
             mode: Some("1920x1080@60.000".into()),
@@ -1063,14 +1063,15 @@ mod tests {
         let current = Current::from_disabled(&disabled, Some(&setting), Point::default());
         let resolved = |request| resolve_head(&HeadId::new("DP-3"), &request, &current);
 
-        let unset = resolved(switched_on(None, None)).expect("a valid head");
+        let unset = resolved(switched_on(None, None))?;
         assert_eq!(unset.mode, mode(1920, 1080, 60_000));
         assert_eq!(unset.scale, 1.5);
         assert_eq!(unset.transform, Transform::_90);
 
-        let asked = resolved(switched_on(Some(Transform::_180), Some(2.0))).expect("a valid head");
+        let asked = resolved(switched_on(Some(Transform::_180), Some(2.0)))?;
         assert_eq!(asked.scale, 2.0, "the client's own scale wins");
         assert_eq!(asked.transform, Transform::_180);
+        Ok(())
     }
 
     #[test]
@@ -1084,16 +1085,16 @@ mod tests {
     }
 
     #[test]
-    fn an_impossible_configured_scale_does_not_keep_a_head_off() {
+    fn an_impossible_configured_scale_does_not_keep_a_head_off() -> Result<(), Rejection> {
         let disabled = disabled_head(modes(), Some(0));
         let setting = OutputSetting {
             scale: Some(20.0),
             ..OutputSetting::default()
         };
         let current = Current::from_disabled(&disabled, Some(&setting), Point::default());
-        let head = resolve_head(&HeadId::new("DP-3"), &switched_on(None, None), &current)
-            .expect("a valid head");
+        let head = resolve_head(&HeadId::new("DP-3"), &switched_on(None, None), &current)?;
         assert_eq!(validate(&[head]), Ok(()));
+        Ok(())
     }
 
     #[test]
