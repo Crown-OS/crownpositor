@@ -1,11 +1,13 @@
 """Compare two-buffer damage tracking with full repaints on a nested display."""
 
-from contextlib import ExitStack
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
+from pathlib import Path
+
+from frame_check import compare_frames
 
 
 def stop(process):
@@ -36,18 +38,19 @@ def run(root):
     config.mkdir()
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root), CROWN_CONFIG_DIR=str(config))
     env.pop("WORKSPACE", None)
-    settings = dict(
-        WAYLAND_DISPLAY=str(host),
-        CROWN_BACKEND="winit",
-        CROWN_NESTED_OUTPUTS="1",
-        CROWN_DEBUG_FRAMES=str(root),
-        CROWN_DEBUG_SPIN="1",
-        CROWN_DEBUG_SHADOW="1",
-        CROWN_DEBUG_BY_FRAME="1",
-        CROWN_DEBUG_DUMP="1-60",
-        CROWN_DEBUG_THRESHOLD="0",
-        CROWN_DEBUG_SCRIPT="5:overview,16:overview,31:ws@1,45:ws@0,60:snap",
-    )
+    last_step = 60
+    settings = {
+        "WAYLAND_DISPLAY": str(host),
+        "CROWN_BACKEND": "winit",
+        "CROWN_NESTED_OUTPUTS": "1",
+        "CROWN_DEBUG_FRAMES": str(root),
+        "CROWN_DEBUG_SPIN": "1",
+        "CROWN_DEBUG_SHADOW": "1",
+        "CROWN_DEBUG_BY_FRAME": "1",
+        "CROWN_DEBUG_DUMP": f"1-{last_step}",
+        "CROWN_DEBUG_THRESHOLD": "0",
+        "CROWN_DEBUG_SCRIPT": f"5:overview,16:overview,31:ws@1,45:ws@0,{last_step}:snap",
+    }
     with ExitStack() as stack:
         app = subprocess.Popen([target / "compositor"], env=env | settings)
         stack.callback(stop, app)
@@ -57,24 +60,15 @@ def run(root):
             env=env | {"WAYLAND_DISPLAY": "wayland-1"},
         )
         stack.callback(stop, probe)
-        final = root / "f00060.ref.ppm"
-        wait_for(lambda: final.exists() and final.stat().st_size == (
-            root / "f00060.inc.ppm"
-        ).stat().st_size, [app, probe])
+        frame = root / f"f{last_step:05}.inc.ppm"
+        reference = root / f"f{last_step:05}.ref.ppm"
+        wait_for(
+            lambda: reference.exists() and reference.stat().st_size == frame.stat().st_size,
+            [app, probe],
+        )
 
-    # A step without damage emits no pair. Reject a run with no visible motion.
-    frames = sorted(root.glob("f*.inc.ppm"))
-    first = frames[0].read_bytes()
-    changed = False
-    for frame in frames:
-        pixels = frame.read_bytes()
-        reference = frame.with_name(frame.name.replace(".inc.", ".ref."))
-        if pixels != reference.read_bytes():
-            raise RuntimeError(f"Incremental repaint differs at {frame.name}")
-        changed |= pixels != first
-    if not changed:
-        raise RuntimeError("No visible change during the animation")
-    print(f"{len(frames)} incremental frames matched full repaints")
+    pairs = compare_frames(root)
+    print(f"{pairs} incremental frames matched full repaints")
 
 
 if __name__ == "__main__":
