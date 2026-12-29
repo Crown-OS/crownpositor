@@ -141,9 +141,9 @@ impl SnapZone {
         let (top, bottom) = split(area.size.h, gaps.inner);
 
         let x_start = area.loc.x;
-        let x_mid = area.loc.x + left + gaps.inner;
+        let x_mid = x_start + (area.size.w - right);
         let y_start = area.loc.y;
-        let y_mid = area.loc.y + top + gaps.inner;
+        let y_mid = y_start + (area.size.h - bottom);
 
         let rect = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
 
@@ -159,10 +159,13 @@ impl SnapZone {
     }
 }
 
-/// Two extents separated by `gap`, together covering `extent` exactly. The
-/// leading half takes the odd pixel.
+/// The leading half takes the odd pixel. Reduce the gap before taking the
+/// last pixel from either window. With only one pixel the two halves overlap.
 fn split(extent: i32, gap: i32) -> (i32, i32) {
-    let usable = (extent - gap).max(2);
+    if extent <= 1 {
+        return (extent, extent);
+    }
+    let usable = (extent - gap.max(0)).max(2);
     let leading = usable - usable / 2;
     (leading, usable / 2)
 }
@@ -251,6 +254,22 @@ mod tests {
         let right = SnapZone::RightHalf.rect(area(999, 800), NO_GAPS);
         assert_eq!(left.size.w + right.size.w, 999);
         assert_eq!(right.loc.x, left.size.w);
+    }
+
+    #[test]
+    fn large_gaps_keep_the_trailing_quarter_inside_the_work_area() {
+        let work_area = Rectangle::new((-100, 28).into(), (7, 6).into());
+        let corner = SnapZone::BottomRight.rect(work_area, GAPS);
+        assert_eq!(corner.loc, (-94, 33).into());
+        assert_eq!(corner.size, (1, 1).into());
+        let right = SnapZone::RightHalf.rect(work_area, GAPS);
+        assert_eq!(right.loc, (-94, 28).into());
+        assert_eq!(right.size, (1, 6).into());
+        for extent in [0, 1] {
+            let tiny = area(extent, extent);
+            assert_eq!(SnapZone::BottomRight.rect(tiny, GAPS), tiny);
+            assert_eq!(SnapZone::TopLeft.rect(tiny, GAPS), tiny);
+        }
     }
 
     #[test]
