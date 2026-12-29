@@ -10,6 +10,7 @@ use smithay::wayland::{
     },
 };
 use smithay::{
+    backend::renderer::buffer_dimensions,
     output::Output,
     reexports::wayland_server::protocol::wl_pointer::WlPointer,
     utils::{Buffer as BufferCoords, Size},
@@ -103,6 +104,7 @@ impl ImageCopyCaptureHandler for State {
     /// field or a private window is never handed out, whoever asks.
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
         let sensitive = &self.windows;
+        let size = session.current_constraints().map(|current| current.size);
         match self
             .capture
             .copies
@@ -112,18 +114,27 @@ impl ImageCopyCaptureHandler for State {
             Some(copy) if matches!(copy.source, CaptureSource::Window(id) if sensitive.is_sensitive(id)) => {
                 frame.fail(CaptureFailureReason::Stopped)
             }
+            // Smithay only refuses a buffer that is too small.
+            Some(_) if buffer_dimensions(&frame.buffer()) != size => {
+                frame.fail(CaptureFailureReason::BufferConstraints)
+            }
             Some(copy) => copy.pending.push(frame),
             None => frame.fail(CaptureFailureReason::Stopped),
         }
     }
 
     fn cursor_frame(&mut self, session: &CursorSessionRef, frame: Frame) {
+        let size = session.current_constraints().map(|current| current.size);
         match self
             .capture
             .copy_cursors
             .iter_mut()
             .find(|cursor| cursor.session == *session)
         {
+            // Smithay only refuses a buffer that is too small.
+            Some(_) if buffer_dimensions(&frame.buffer()) != size => {
+                frame.fail(CaptureFailureReason::BufferConstraints)
+            }
             Some(cursor) => cursor.pending.push(frame),
             None => frame.fail(CaptureFailureReason::Stopped),
         }
