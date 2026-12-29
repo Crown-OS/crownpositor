@@ -334,7 +334,19 @@ fn a_maximized_window_is_restored_by_a_drag_and_not_by_a_press() -> anyhow::Resu
         "Super+M did not maximize the window: {maximized:?}"
     );
 
-    let press = ["key 125 0", "move 50 50", "button 272 1", "drag 0"];
+    let resized = client.after(&[
+        "key 125 0",
+        "move 50 50",
+        "button 272 1",
+        "resize 0",
+        "move 50 50",
+        "button 272 0",
+    ])?;
+    ensure!(
+        !resized.iter().any(|line| line.ends_with("maximized=false")),
+        "a stationary resize restored the window: {resized:?}"
+    );
+    let press = ["button 272 1", "drag 0", "move 50 50"];
     let pressed = client.after(&press)?;
     ensure!(
         !pressed.iter().any(|line| line.ends_with("maximized=false")),

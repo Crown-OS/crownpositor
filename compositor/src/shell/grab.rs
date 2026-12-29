@@ -87,6 +87,9 @@ impl PointerGrab<State> for MoveGrab {
         // the dragged client and the ones it crosses.
         handle.motion(state, None, event);
 
+        if self.grip.is_none() && event.location == self.start_data.location {
+            return;
+        }
         let Some(grip) = self
             .grip
             .or_else(|| state.begin_move(self.window, self.start_data.location))
@@ -295,6 +298,9 @@ impl PointerGrab<State> for ResizeGrab {
         event: &MotionEvent,
     ) {
         handle.motion(state, None, event);
+        if self.initial.is_none() && event.location == self.start_data.location {
+            return;
+        }
         // Nothing is focused mid-drag, so no client will set the cursor: the
         // grab holds the resize arrow itself. Idempotent, so every motion can.
         state.show_cursor(resize_cursor(self.edges));

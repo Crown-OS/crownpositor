@@ -49,6 +49,8 @@ pub enum TransferKind {
     St2084Pq = 5,
     Hlg = 6,
     St428 = 7,
+    /// IEC 61966-2-4, mirrored through the origin for negative signals.
+    Xvycc = 8,
 }
 
 /// What one surface needs to reach the output encoding.
@@ -290,7 +292,8 @@ fn kind_of(transfer: TransferFunction) -> (TransferKind, f32) {
             Tf::Bt1886 => (TransferKind::Power, 2.4),
             Tf::St240 => (TransferKind::St240, 1.0),
             Tf::Srgb | Tf::CompoundPower2_4 => (TransferKind::SrgbPiecewise, 1.0),
-            Tf::ExtSrgb | Tf::Xvycc => (TransferKind::SrgbExtended, 1.0),
+            Tf::ExtSrgb => (TransferKind::SrgbExtended, 1.0),
+            Tf::Xvycc => (TransferKind::Xvycc, 1.0),
             Tf::St2084Pq => (TransferKind::St2084Pq, 1.0),
             Tf::St428 => (TransferKind::St428, 1.0),
             Tf::Hlg => (TransferKind::Hlg, 1000.0),
@@ -400,7 +403,8 @@ mod tests {
             TransferKind::SrgbPiecewise => {
                 TransferFunction::Named(NamedTransferFunction::CompoundPower2_4)
             }
-            TransferKind::SrgbExtended => TransferFunction::Named(NamedTransferFunction::Xvycc),
+            TransferKind::SrgbExtended => TransferFunction::Named(NamedTransferFunction::ExtSrgb),
+            TransferKind::Xvycc => TransferFunction::Named(NamedTransferFunction::Xvycc),
             TransferKind::St240 => TransferFunction::Named(NamedTransferFunction::St240),
             TransferKind::St2084Pq => TransferFunction::Named(NamedTransferFunction::St2084Pq),
             TransferKind::St428 => TransferFunction::Named(NamedTransferFunction::St428),
@@ -556,6 +560,18 @@ mod tests {
     }
 
     #[test]
+    fn xvycc_and_extended_srgb_each_have_their_own_curve() {
+        for (transfer, expected) in [
+            (NamedTransferFunction::Xvycc, 0.259_589),
+            (NamedTransferFunction::ExtSrgb, 0.214_041),
+        ] {
+            for light in apply(transform(NamedPrimaries::Srgb, transfer), [0.5; 3]) {
+                assert!((light - expected).abs() < 1e-5, "{transfer:?}: {light}");
+            }
+        }
+    }
+
+    #[test]
     fn white_stays_neutral_through_the_primaries_matrix() {
         for primaries in [
             NamedPrimaries::Srgb,
@@ -674,6 +690,33 @@ mod tests {
             !transform.is_passthrough(&OutputEncoding::sdr()),
             "P3 primaries still need converting"
         );
+    }
+
+    #[test]
+    fn a_reference_white_above_the_maximum_darkens_the_content() {
+        let transform = described(DescriptionKind::Parametric(ParametricDescription {
+            primaries: PrimariesSpec::Named(NamedPrimaries::Srgb),
+            transfer: TransferFunction::Named(NamedTransferFunction::Gamma22),
+            luminances: Luminances {
+                min_scaled: 2_000,
+                max: 80,
+                reference: 203,
+            },
+            target_primaries: named::SRGB,
+            target_luminance: (2_000, 80),
+            max_cll: None,
+            max_fall: None,
+        }));
+        assert!(!transform.is_passthrough(&OutputEncoding::sdr()));
+
+        let brightest = 80.0 / 203.0;
+        assert!((f64::from(transform.headroom) - brightest).abs() < 1e-6);
+        for channel in output_signal(transform, [1.0; 3]) {
+            assert!(
+                (channel - encode(brightest)).abs() < 1e-5,
+                "full signal came out at {channel}"
+            );
+        }
     }
 
     #[test]

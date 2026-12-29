@@ -6,6 +6,7 @@
 //! window WIDTH HEIGHT    # maps a toplevel; surfaces are numbered from 0
 //! menu SURFACE           # maps a popup of a window or a menu, with a grab
 //! drag WINDOW            # asks for an interactive move with the last press
+//! resize WINDOW          # asks to resize from the right edge
 //! move X Y               # puts the pointer at X and Y percent of the output
 //! push DX DY             # moves the pointer by a distance
 //! button CODE 0|1        # an evdev button up or down
@@ -51,7 +52,7 @@ use wayland_protocols::{
         zwp_locked_pointer_v1::ZwpLockedPointerV1,
         zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
     },
-    xdg::shell::client::xdg_wm_base::XdgWmBase,
+    xdg::shell::client::{xdg_toplevel::ResizeEdge, xdg_wm_base::XdgWmBase},
 };
 
 use surfaces::Mapped;
@@ -111,6 +112,12 @@ impl Probe {
                 .as_ref()
                 .context("only a window can be dragged")?
                 ._move(&self.seat, self.last_serial),
+            ("resize", [window]) => self
+                .surface(usize::try_from(*window)?)?
+                .toplevel
+                .as_ref()
+                .context("only a window can be resized")?
+                .resize(&self.seat, self.last_serial, ResizeEdge::Right),
             ("move", [x, y]) => {
                 let (x, y) = self.at_percent(*x, *y);
                 self.injector.pointer_motion_absolute(&self.output, x, y);
