@@ -71,3 +71,79 @@ impl State {
         self.shell.set_offline_heads(heads);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use anyhow::{Context, ensure};
+    use config::{Compositor, OutputSetting, OutputTransform};
+    use protocols::output_management::{HeadConfig, HeadId, OutputConfigRequest};
+    use smithay::{output::Output, utils::Transform};
+
+    use crate::state::{State, outputs::ApplyMode, test_session::in_a_session};
+
+    const MONITOR: &str = "TEST-1";
+
+    fn configure_scale(state: &mut State, scale: f64) {
+        state.config.current.compositor.outputs = vec![OutputSetting {
+            name: MONITOR.to_owned(),
+            scale: Some(scale),
+            ..OutputSetting::default()
+        }];
+    }
+
+    fn choose(state: &mut State, scale: f64, transform: Transform) -> bool {
+        let head = HeadConfig::Enabled {
+            mode: None,
+            position: None,
+            transform: Some(transform),
+            scale: Some(scale),
+            adaptive_sync: None,
+        };
+        let request = OutputConfigRequest {
+            heads: vec![(HeadId::new(MONITOR), head)],
+        };
+        state.reconfigure_outputs(request, ApplyMode::Apply)
+    }
+
+    fn plug_headless(state: &mut State) -> anyhow::Result<Output> {
+        let headless = state.headless_location().context("no headless output")?;
+        let headless = state.shell.monitor_by_id(headless.output);
+        Ok(headless.context("no headless monitor")?.output().clone())
+    }
+
+    fn scale_in_use(state: &State) -> anyhow::Result<f64> {
+        let monitor = state.shell.monitor_by_name(MONITOR).context("no monitor")?;
+        Ok(monitor.config().scale.fractional_scale())
+    }
+
+    #[test]
+    fn a_change_is_saved_before_an_output_goes() -> anyhow::Result<()> {
+        in_a_session(|state| {
+            configure_scale(state, 1.5);
+            let headless = plug_headless(state)?;
+            ensure!(choose(state, 2.0, Transform::_90));
+
+            state.remove_compositor_output(&headless);
+
+            let saved: Compositor = crownos_config::load(Compositor::SECTION);
+            let setting = saved.output(MONITOR, MONITOR).context("not saved")?;
+            assert_eq!(setting.scale, Some(2.0));
+            assert_eq!(setting.transform, Some(OutputTransform::R90));
+            assert_eq!(scale_in_use(state)?, 2.0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_change_that_is_not_saved_yet_outlives_a_new_output() -> anyhow::Result<()> {
+        in_a_session(|state| {
+            configure_scale(state, 1.5);
+            ensure!(choose(state, 2.0, Transform::_90));
+
+            plug_headless(state)?;
+
+            assert_eq!(scale_in_use(state)?, 2.0);
+            Ok(())
+        })
+    }
+}

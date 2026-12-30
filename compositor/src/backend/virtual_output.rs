@@ -234,6 +234,7 @@ impl State {
     }
 
     fn remove_virtual_head(&mut self, index: usize) {
+        self.persist_pending_output_config();
         let head = self.virtual_outputs.heads.swap_remove(index);
         self.output_removed(&head.output);
         tracing::info!(output = head.output.name(), "virtual output removed");

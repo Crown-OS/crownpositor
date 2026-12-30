@@ -493,6 +493,7 @@ pub fn disable_head(state: &mut State, node: DrmNode, connector: connector::Hand
 /// Shared by disabling a head and unplugging one; the difference is only
 /// whether the head stays in the registry afterwards.
 fn remove_surface(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
+    state.persist_pending_output_config();
     let handle = state.common.event_loop_handle.clone();
     let Some(mut surface) = state
         .backend

@@ -25,7 +25,7 @@ use crate::{
     brightness::{Control, Reading, software_share},
     shell::{
         identity::OfflineHead,
-        monitor::{Monitor, OutputConfig, logical_size},
+        monitor::{Monitor, OutputConfig, logical_size, transform_from_config, usable_scale},
         output_kind::NestedPersistence,
     },
     state::{
@@ -33,7 +33,10 @@ use crate::{
         backend::DisabledHead,
         output_layouts::{OutputNames, configured_position},
     },
-    utils::mode::{self, RequestedMode},
+    utils::{
+        mode::{self, RequestedMode},
+        scale::guess_monitor_scale,
+    },
 };
 
 /// Scales outside this are refused rather than clamped: a client that asked
@@ -100,9 +103,17 @@ impl Current {
         }
     }
 
-    fn from_disabled(head: &DisabledHead, position: Point<i32, Logical>) -> Self {
-        let mode = head
-            .preferred
+    /// The configured values, or the ones a new monitor gets where the config
+    /// has none: what a client leaves out must not reset them.
+    fn from_disabled(
+        head: &DisabledHead,
+        setting: Option<&OutputSetting>,
+        position: Point<i32, Logical>,
+    ) -> Self {
+        let mode = setting
+            .and_then(|setting| mode::parse(setting.mode.as_deref()?))
+            .and_then(|request| mode::resolve(request, &head.modes))
+            .or(head.preferred)
             .and_then(|index| head.modes.get(index))
             .or_else(|| head.modes.first())
             .copied()
@@ -115,8 +126,13 @@ impl Current {
             mode,
             modes: head.modes.clone(),
             position,
-            transform: Transform::Normal,
-            scale: 1.0,
+            transform: setting
+                .and_then(|setting| setting.transform)
+                .map_or(Transform::Normal, transform_from_config),
+            scale: setting.and_then(|setting| setting.scale).map_or_else(
+                || guess_monitor_scale(head.physical_mm.into(), mode.size),
+                usable_scale,
+            ),
             adaptive_sync: false,
         }
     }
@@ -248,7 +264,18 @@ impl State {
     /// the user set — never on a test, and never on a hotplug that changed no
     /// setting — because the user may have the file open in an editor and the
     /// compositor would win.
+    ///
+    /// Only the file waits. The config in memory is applied again whenever an
+    /// output comes or goes, so it takes the change now.
     pub(crate) fn schedule_persist(&mut self) {
+        let mut compositor = std::mem::take(&mut self.config.current.compositor);
+        self.derive_output_settings(&mut compositor);
+        if let Some(layout) = self.current_output_layout() {
+            replace_layout(&mut compositor.output_layouts, layout.clone());
+            replace_layout(&mut self.config.pending_layouts, layout);
+        }
+        self.config.current.compositor = compositor;
+
         if let Some(token) = self.config.persist.take() {
             self.common.event_loop_handle.remove(token);
         }
@@ -266,6 +293,16 @@ impl State {
         self.config.persist = token;
     }
 
+    /// Writes a change that still waits for its [`PERSIST_DEBOUNCE`]. Runs before
+    /// an output goes, because the write reads the settings from the outputs that
+    /// are lit, and before the session ends.
+    pub(crate) fn persist_pending_output_config(&mut self) {
+        if let Some(token) = self.config.persist.take() {
+            self.common.event_loop_handle.remove(token);
+            self.persist_output_config();
+        }
+    }
+
     /// Writes the outputs section back, preserving everything else in the file.
     ///
     /// Read-modify-write rather than serialising the in-memory `Compositor`:
@@ -276,12 +313,14 @@ impl State {
     fn persist_output_config(&mut self) {
         let saved = config::edit_section(Compositor::SECTION, |on_disk: &mut Compositor| {
             self.derive_output_settings(on_disk);
-            on_disk.output_layouts =
-                self.derive_output_layouts(std::mem::take(&mut on_disk.output_layouts));
+            for layout in &self.config.pending_layouts {
+                replace_layout(&mut on_disk.output_layouts, layout.clone());
+            }
         });
 
         match saved {
             Ok(on_disk) => {
+                self.config.pending_layouts.clear();
                 // The watcher suppresses the echo of our own write by content
                 // hash, so this will not come back as a config change; keeping
                 // the in-memory copy in step is what stops the next write from
@@ -331,14 +370,14 @@ impl State {
     ///
     /// Left alone while the closed lid keeps the panel off: the monitors
     /// are placed for the lid, not the way the user arranged them.
-    fn derive_output_layouts(&self, existing: Vec<OutputLayout>) -> Vec<OutputLayout> {
+    fn current_output_layout(&self) -> Option<OutputLayout> {
         let nested = NestedPersistence::from_environment();
         let present = self.output_set();
         if present.is_empty() || !self.clamshell.suppressed().is_empty() {
-            return existing;
+            return None;
         }
 
-        let layout = OutputLayout {
+        Some(OutputLayout {
             positions: self
                 .shell
                 .persisted_monitors(nested)
@@ -356,16 +395,7 @@ impl State {
                 .map(|head| head.identity.clone())
                 .collect(),
             heads: present,
-        };
-
-        // Replace the arrangement for this exact set and leave every other
-        // profile alone — that is the whole point of keying on the set.
-        let mut layouts: Vec<OutputLayout> = existing
-            .into_iter()
-            .filter(|existing| !existing.matches(&layout.heads))
-            .collect();
-        layouts.push(layout);
-        layouts
+        })
     }
 
     /// The persisted heads that are off, less the panel the closed lid
@@ -462,36 +492,40 @@ impl State {
                     .find(|head| head.name == id.as_str())
                     .ok_or_else(|| Rejection::UnknownHead(id.to_string()))?;
                 placed_by_us.push(matches!(config, HeadConfig::Enabled { position: None, .. }));
+                let names = self.switched_off_names(head);
+                let setting = output_setting(&self.config.current, names.connector, names.identity);
                 let position = head
                     .position
-                    .unwrap_or_else(|| self.switched_off_position(head));
-                resolve_head(id, config, &Current::from_disabled(head, position))
+                    .unwrap_or_else(|| self.switched_off_position(names, setting));
+                resolve_head(id, config, &Current::from_disabled(head, setting, position))
             })
             .collect::<Result<Vec<_>, _>>()?;
         clear_of_others(&mut heads, &placed_by_us);
         Ok(heads)
     }
 
-    /// Where a head that has not been lit since the start goes when it is
-    /// switched on without a position: where the config pins it, else right
-    /// of every lit monitor.
-    fn switched_off_position(&self, head: &DisabledHead) -> Point<i32, Logical> {
+    fn switched_off_names<'a>(&'a self, head: &'a DisabledHead) -> OutputNames<'a> {
         let identity = self
             .shell
             .offline_heads()
             .iter()
             .find(|offline| offline.connector == head.name)
             .map_or(head.identity.as_str(), |offline| offline.identity.as_str());
-        let names = OutputNames {
+        OutputNames {
             identity,
             connector: &head.name,
-        };
-        configured_position(
-            self.matched_output_layout().as_ref(),
-            names,
-            output_setting(&self.config.current, &head.name, identity),
-        )
-        .map_or_else(
+        }
+    }
+
+    /// Where a head that has not been lit since the start goes when it is
+    /// switched on without a position: where the config pins it, else right
+    /// of every lit monitor.
+    fn switched_off_position(
+        &self,
+        names: OutputNames,
+        setting: Option<&OutputSetting>,
+    ) -> Point<i32, Logical> {
+        configured_position(self.matched_output_layout().as_ref(), names, setting).map_or_else(
             || {
                 let right = self
                     .shell
@@ -577,6 +611,22 @@ impl State {
 
         self.queue_redraw();
     }
+}
+
+/// A disabled output keeps its last position for the next time it is lit.
+/// Other monitor sets have independent arrangements.
+fn replace_layout(layouts: &mut Vec<OutputLayout>, mut layout: OutputLayout) {
+    if let Some(previous) = layouts.iter().find(|old| old.matches(&layout.heads)) {
+        for name in &layout.disabled {
+            if layout.position_of(name).is_none()
+                && let Some((x, y)) = previous.position_of(name)
+            {
+                layout.positions.push((name.clone(), x, y));
+            }
+        }
+    }
+    layouts.retain(|old| !old.matches(&layout.heads));
+    layouts.push(layout);
 }
 
 /// Keeps a software level in its entry. Backlights and DDC/CI monitors keep
@@ -820,10 +870,47 @@ fn description(config: &OutputConfig) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::{
         brightness::{FULL, software_level},
         shell::output_kind::OutputKind,
     };
+
+    #[test]
+    fn disabling_an_output_preserves_its_position_across_both_writes() {
+        let enabled = OutputLayout {
+            heads: vec!["A".into(), "B".into()],
+            positions: vec![("A".into(), 0, 0), ("B".into(), 700, 0)],
+            disabled: vec![],
+        };
+        let mut saved = Vec::new();
+        replace_layout(&mut saved, enabled.clone());
+        let disabled = OutputLayout {
+            positions: vec![("A".into(), 0, 0)],
+            disabled: vec!["B".into()],
+            ..enabled
+        };
+        replace_layout(&mut saved, disabled);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].position_of("B"), Some((700, 0)));
+    }
+
+    #[test]
+    fn a_pending_layout_survives_a_change_of_monitor_set() {
+        let mut pending = Vec::new();
+        for heads in [vec!["A".into()], vec!["A".into(), "B".into()]] {
+            replace_layout(
+                &mut pending,
+                OutputLayout {
+                    heads,
+                    positions: vec![("A".into(), 700, 0)],
+                    disabled: vec![],
+                },
+            );
+        }
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].position_of("A"), Some((700, 0)));
+    }
 
     fn mode(width: i32, height: i32, refresh: i32) -> Mode {
         Mode {
@@ -993,44 +1080,95 @@ mod tests {
         assert_eq!(validate(&heads), Ok(()));
     }
 
-    #[test]
-    fn a_disabled_head_resolves_against_its_preferred_mode() {
-        let disabled = DisabledHead {
+    fn disabled_head(modes: Vec<Mode>, preferred: Option<usize>) -> DisabledHead {
+        DisabledHead {
             name: "DP-3".into(),
             identity: "Dell U2720Q ABC".into(),
             make: None,
             model: None,
             serial: None,
             physical_mm: (600, 340),
-            modes: vec![mode(1920, 1080, 60_000), mode(2560, 1440, 144_000)],
-            preferred: Some(1),
+            modes,
+            preferred,
             vrr_capable: false,
             kind: OutputKind::Physical,
             position: None,
-        };
+        }
+    }
 
-        let current = Current::from_disabled(&disabled, (1920, 0).into());
+    fn switched_on(transform: Option<Transform>, scale: Option<f64>) -> HeadConfig {
+        HeadConfig::Enabled {
+            mode: None,
+            position: None,
+            transform,
+            scale,
+            adaptive_sync: None,
+        }
+    }
+
+    #[test]
+    fn a_disabled_head_resolves_against_its_preferred_mode() {
+        let disabled = disabled_head(
+            vec![mode(1920, 1080, 60_000), mode(2560, 1440, 144_000)],
+            Some(1),
+        );
+
+        let current = Current::from_disabled(&disabled, None, (1920, 0).into());
         assert_eq!(current.mode, mode(2560, 1440, 144_000));
         assert_eq!(current.scale, 1.0);
     }
 
     #[test]
-    fn a_head_with_no_modes_resolves_to_a_zero_mode_rather_than_panicking() {
-        let disabled = DisabledHead {
-            name: "DP-4".into(),
-            identity: "DP-4".into(),
-            make: None,
-            model: None,
-            serial: None,
-            physical_mm: (0, 0),
-            modes: Vec::new(),
-            preferred: None,
-            vrr_capable: false,
-            kind: OutputKind::Physical,
-            position: None,
+    fn a_disabled_head_is_switched_on_with_its_configured_settings() -> Result<(), Rejection> {
+        let disabled = disabled_head(modes(), Some(0));
+        let setting = OutputSetting {
+            mode: Some("1920x1080@60.000".into()),
+            scale: Some(1.5),
+            transform: Some(config::OutputTransform::R90),
+            ..OutputSetting::default()
         };
+        let current = Current::from_disabled(&disabled, Some(&setting), Point::default());
+        let resolved = |request| resolve_head(&HeadId::new("DP-3"), &request, &current);
+
+        let unset = resolved(switched_on(None, None))?;
+        assert_eq!(unset.mode, mode(1920, 1080, 60_000));
+        assert_eq!(unset.scale, 1.5);
+        assert_eq!(unset.transform, Transform::_90);
+
+        let asked = resolved(switched_on(Some(Transform::_180), Some(2.0)))?;
+        assert_eq!(asked.scale, 2.0, "the client's own scale wins");
+        assert_eq!(asked.transform, Transform::_180);
+        Ok(())
+    }
+
+    #[test]
+    fn a_disabled_head_with_no_configured_scale_gets_the_guess_of_a_new_monitor() {
+        let disabled = disabled_head(vec![mode(3840, 2160, 60_000)], Some(0));
+        let without_scale = OutputSetting::default();
+        for setting in [None, Some(&without_scale)] {
+            let current = Current::from_disabled(&disabled, setting, Point::default());
+            assert_eq!(current.scale, 1.5);
+        }
+    }
+
+    #[test]
+    fn an_impossible_configured_scale_does_not_keep_a_head_off() -> Result<(), Rejection> {
+        let disabled = disabled_head(modes(), Some(0));
+        let setting = OutputSetting {
+            scale: Some(20.0),
+            ..OutputSetting::default()
+        };
+        let current = Current::from_disabled(&disabled, Some(&setting), Point::default());
+        let head = resolve_head(&HeadId::new("DP-3"), &switched_on(None, None), &current)?;
+        assert_eq!(validate(&[head]), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_head_with_no_modes_resolves_to_a_zero_mode_rather_than_panicking() {
+        let disabled = disabled_head(Vec::new(), None);
         assert_eq!(
-            Current::from_disabled(&disabled, Point::default())
+            Current::from_disabled(&disabled, None, Point::default())
                 .mode
                 .refresh,
             0

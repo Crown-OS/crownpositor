@@ -6,7 +6,7 @@
 
 use anyhow::anyhow;
 use calloop::{LoopHandle, RegistrationToken, channel};
-use config::{Config, Update, Watch};
+use config::{Config, OutputLayout, Update, Watch};
 
 use crate::state::State;
 
@@ -16,6 +16,8 @@ pub struct ConfigState {
     _watch: Watch,
     /// A pending write-back. See [`State::persist_output_config`].
     pub(crate) persist: Option<RegistrationToken>,
+    /// Layouts accepted before a hotplug changed the set of monitors.
+    pub(crate) pending_layouts: Vec<OutputLayout>,
 }
 
 impl ConfigState {
@@ -43,6 +45,7 @@ impl ConfigState {
             current: Config::load(),
             _watch: watch,
             persist: None,
+            pending_layouts: Vec::new(),
         })
     }
 }

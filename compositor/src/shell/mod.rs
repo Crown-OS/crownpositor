@@ -1092,6 +1092,9 @@ impl Shell {
         if !self.insert_tile(tile, to) {
             return false;
         }
+        if let Some(workspace) = self.workspace_mut(to) {
+            workspace.raise_focused();
+        }
         if let Some(origin) = origin {
             self.rehome_window(id, &origin);
         }
@@ -1416,13 +1419,19 @@ impl Shell {
         let Some(id) = self.focused_window_id() else {
             return false;
         };
-        let area = self
-            .location(id)
-            .and_then(|at| self.workspace(at))
-            .map(Workspace::area);
+        let Some(workspace) = self.location(id).and_then(|at| self.workspace(at)) else {
+            return false;
+        };
+        // A floating workspace has no layout for the window to go back to.
+        if workspace.mode().is_floating()
+            && workspace
+                .tile(id)
+                .is_some_and(|tile| tile.state().is_floating())
+        {
+            return false;
+        }
+        let area = workspace.area();
         let cascade = self.next_cascade();
-
-        let Some(area) = area else { return false };
         let Some(tile) = self.tile_mut(id) else {
             return false;
         };
@@ -1431,6 +1440,7 @@ impl Shell {
         if tile.state().is_floating() && tile.floating_rect().is_empty() {
             tile.float_into(area, cascade);
         }
+        self.lift_if_floating(id);
         self.mark_dirty(id);
         true
     }
@@ -1503,6 +1513,13 @@ impl Shell {
         tile.set_chrome(chrome);
         self.mark_dirty(id);
         true
+    }
+
+    /// Moves a window that has started to float above the others.
+    pub fn lift_if_floating(&mut self, id: WindowId) {
+        if let Some(workspace) = self.location(id).and_then(|at| self.workspace_mut(at)) {
+            workspace.lift_if_floating(id);
+        }
     }
 
     pub fn mark_dirty(&mut self, id: WindowId) {
@@ -1659,6 +1676,7 @@ impl Shell {
             zone => WindowState::Snapped(zone),
         });
 
+        self.lift_if_floating(id);
         self.mark_dirty(id);
         true
     }
