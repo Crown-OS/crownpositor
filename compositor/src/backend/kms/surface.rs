@@ -71,7 +71,7 @@ use crate::{
             hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
             present_watch::{PATIENCE, PresentWatch},
-            renderer,
+            presentation, renderer,
             tearing::{BufferLayout, FlipOutcome, FrameShape, Tearing},
             vrr::VrrGate,
         },
@@ -1214,19 +1214,12 @@ pub fn on_vblank(
     } else {
         match surface.compositor.frame_submitted() {
             Ok(Some(mut feedback)) => {
-                let refresh = surface
-                    .frame_clock
-                    .refresh_interval()
-                    .map(Refresh::Fixed)
-                    .unwrap_or(Refresh::Unknown);
-                let flags = wp_presentation_feedback::Kind::Vsync
-                    | wp_presentation_feedback::Kind::HwCompletion
-                    | wp_presentation_feedback::Kind::HwClock;
+                let clock = &surface.frame_clock;
                 feedback.presented::<_, smithay::utils::Monotonic>(
                     time,
-                    refresh,
+                    presentation::refresh(clock.refresh_interval(), clock.vrr()),
                     sequence as u64,
-                    flags,
+                    presentation::vblank_flags(!presentation_time.is_zero()),
                 );
             }
             Ok(None) => {}
