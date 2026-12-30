@@ -7,7 +7,9 @@ use wayland_client::{
 };
 use wayland_protocols::{
     ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1,
-    xdg::shell::client::{xdg_positioner::Gravity, xdg_surface::XdgSurface},
+    xdg::shell::client::{
+        xdg_positioner::Gravity, xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel,
+    },
 };
 
 use crate::Probe;
@@ -19,6 +21,8 @@ pub struct Mapped {
     pub surface: WlSurface,
     /// `None` for the lock surface.
     pub shell_surface: Option<XdgSurface>,
+    /// `None` for a menu and the lock surface.
+    pub toplevel: Option<XdgToplevel>,
     pub size: (i32, i32),
 }
 
@@ -33,11 +37,12 @@ impl Probe {
         let index = self.surfaces.len();
         let surface = self.compositor.create_surface(handle, ());
         let shell_surface = self.shell.get_xdg_surface(&surface, handle, index);
-        shell_surface.get_toplevel(handle, index);
+        let toplevel = shell_surface.get_toplevel(handle, index);
         surface.commit();
         self.surfaces.push(Mapped {
             surface,
             shell_surface: Some(shell_surface),
+            toplevel: Some(toplevel),
             size,
         });
     }
@@ -58,6 +63,7 @@ impl Probe {
         self.surfaces.push(Mapped {
             surface,
             shell_surface: Some(shell_surface),
+            toplevel: None,
             size: MENU_SIZE,
         });
         Ok(())
@@ -69,6 +75,7 @@ impl Probe {
         self.surfaces.push(Mapped {
             surface,
             shell_surface: None,
+            toplevel: None,
             size: self.output_size,
         });
     }
