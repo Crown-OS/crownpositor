@@ -6,7 +6,7 @@
 //! --example wlr_outputs && cargo test --test nested_presentation -- --ignored`.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::File,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -45,8 +45,14 @@ struct Session {
     _scratch: tempfile::TempDir,
 }
 
-/// One kind of event in the probe's log, by the frame it belongs to.
-type Events = HashMap<u64, u64>;
+#[derive(Default)]
+struct Events {
+    commits: HashMap<u64, u64>,
+    presented: HashMap<u64, u64>,
+    discarded: HashMap<u64, u64>,
+    callbacks: HashMap<u64, u64>,
+    targets: HashMap<u64, u64>,
+}
 
 impl Session {
     fn start(outputs: u8) -> anyhow::Result<Self> {
@@ -139,23 +145,33 @@ impl Session {
         ))
     }
 
-    fn events(&self, app_id: &str, kind: &str) -> anyhow::Result<Events> {
+    fn events(&self, app_id: &str) -> anyhow::Result<Events> {
         let log = std::fs::read_to_string(self.runtime.join(app_id))?;
-        Ok(log
+        let mut events = Events::default();
+        for line in log
             .split_inclusive('\n')
-            .filter(|line| line.ends_with('\n'))
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                (fields.next()? == kind)
-                    .then(|| Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?)))?
-            })
-            .collect())
+            .take_while(|line| line.ends_with('\n'))
+        {
+            let mut fields = line.split_whitespace();
+            let records = match fields.next() {
+                Some("commit") => &mut events.commits,
+                Some("presented") => &mut events.presented,
+                Some("discarded") => &mut events.discarded,
+                Some("callback") => &mut events.callbacks,
+                Some("target") => &mut events.targets,
+                _ => continue,
+            };
+            let frame = fields.next().context("missing frame number")?.parse()?;
+            let time = fields.next().context("missing event time")?.parse()?;
+            records.insert(frame, time);
+        }
+        Ok(events)
     }
 
     fn wait_for_callbacks(&self, app_id: &str, count: usize) -> anyhow::Result<()> {
         let since = now();
         wait_until(&format!("callbacks of {app_id}"), RECOVERY, || {
-            let callbacks = self.events(app_id, "callback")?;
+            let callbacks = self.events(app_id)?.callbacks;
             Ok(callbacks.values().filter(|at| **at >= since).count() >= count)
         })
     }
@@ -200,24 +216,24 @@ fn each_frame_is_reported_as_shown_or_dropped() -> anyhow::Result<()> {
     let asked_until = now();
     sleep(Duration::from_millis(500));
 
-    let commits = session.events(VISIBLE, "commit")?;
-    let shown = session.events(VISIBLE, "presented")?;
-    let answered: HashSet<u64> = session
-        .events(VISIBLE, "discarded")?
-        .into_keys()
-        .chain(shown.keys().copied())
-        .collect();
-    let waiting: Vec<u64> = commits
-        .iter()
-        .filter(|(frame, at)| **at < asked_until && !answered.contains(frame))
-        .map(|(frame, _)| *frame)
-        .collect();
-    ensure!(waiting.is_empty(), "no feedback for frames {waiting:?}");
-    ensure!(shown.len() >= 10, "only {} frames were shown", shown.len());
-    ensure!(
-        shown.iter().all(|(frame, at)| *at >= commits[frame]),
-        "a frame was shown before it was sent"
-    );
+    let events = session.events(VISIBLE)?;
+    for (frame, at) in &events.commits {
+        if *at < asked_until {
+            ensure!(
+                events.presented.contains_key(frame) || events.discarded.contains_key(frame),
+                "no feedback for frame {frame}"
+            );
+        }
+    }
+    let shown = events.presented.len();
+    ensure!(shown >= 10, "only {shown} frames were shown");
+    for (frame, at) in events.presented {
+        let sent = events
+            .commits
+            .get(&frame)
+            .with_context(|| format!("no commit for frame {frame}"))?;
+        ensure!(at >= *sent, "frame {frame} was shown before it was sent");
+    }
     Ok(())
 }
 
@@ -227,10 +243,11 @@ fn a_frame_held_for_later_draws_nothing_until_it_is_due() -> anyhow::Result<()> 
     let session = Session::start(1)?;
     let _client = session.client(&["timed", VISIBLE, &HELD_FOR_MS.to_string()], VISIBLE, "1")?;
     wait_until("the held frame", STARTUP, || {
-        Ok(!session.events(VISIBLE, "target")?.is_empty())
+        Ok(!session.events(VISIBLE)?.targets.is_empty())
     })?;
     let (frame, target) = session
-        .events(VISIBLE, "target")?
+        .events(VISIBLE)?
+        .targets
         .into_iter()
         .next()
         .context("no held frame")?;
@@ -243,14 +260,18 @@ fn a_frame_held_for_later_draws_nothing_until_it_is_due() -> anyhow::Result<()> 
     ensure!(now() < target, "the check ran past the due time");
     ensure!(drawn <= 2, "{drawn} frames were drawn for a held commit");
     ensure!(
-        !session.events(VISIBLE, "callback")?.contains_key(&frame),
+        !session.events(VISIBLE)?.callbacks.contains_key(&frame),
         "the held frame was shown early"
     );
 
     wait_until("the held frame to be shown", RECOVERY, || {
-        Ok(session.events(VISIBLE, "presented")?.contains_key(&frame))
+        Ok(session.events(VISIBLE)?.presented.contains_key(&frame))
     })?;
-    let shown = session.events(VISIBLE, "presented")?[&frame];
+    let shown = *session
+        .events(VISIBLE)?
+        .presented
+        .get(&frame)
+        .context("missing presentation time")?;
     ensure!(shown >= target, "the frame was shown before its time");
     let late = Duration::from_micros(shown - target);
     ensure!(late < Duration::from_millis(500), "shown {late:?} late");
