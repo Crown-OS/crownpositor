@@ -377,6 +377,7 @@ pub fn send_dmabuf_feedback(
 pub fn take_presentation_feedbacks(
     shell: &Shell,
     output: &Output,
+    cursor: &Cursor,
     states: &RenderElementStates,
 ) -> OutputPresentationFeedback {
     let mut feedback = OutputPresentationFeedback::new(output);
@@ -399,6 +400,14 @@ pub fn take_presentation_feedbacks(
     if let Some(lock) = shell.session_lock.surface_on(output) {
         take_presentation_feedback_surface_tree(
             lock.wl_surface(),
+            &mut feedback,
+            surface_primary_scanout_output,
+            flags,
+        );
+    }
+    for surface in cursor.surfaces() {
+        take_presentation_feedback_surface_tree(
+            surface,
             &mut feedback,
             surface_primary_scanout_output,
             flags,

@@ -833,8 +833,12 @@ fn render_surface(
                 outcome = RenderOutcome::NoDamage;
             }
             if ready_to_submit(result.is_empty, sync_failed) {
-                let feedback =
-                    present::take_presentation_feedbacks(shell, &surface.output, &result.states);
+                let feedback = present::take_presentation_feedbacks(
+                    shell,
+                    &surface.output,
+                    &input.cursor,
+                    &result.states,
+                );
                 let shape = FrameShape {
                     game_on_primary: matches!(
                         &result.primary_element,
