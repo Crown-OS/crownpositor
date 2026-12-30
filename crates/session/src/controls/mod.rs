@@ -3,9 +3,9 @@
 //! Each control runs a system tool (`wpctl`, `brightnessctl`, `playerctl`) on
 //! the async pool and reports the new level through an on-screen display. One
 //! worker applies them in order, so a held key queues steps rather than racing
-//! a dozen tool invocations against each other. Display brightness is the
-//! compositor's own (see `crownpositor_display::brightness`); only its OSD comes through
-//! here.
+//! a dozen tool invocations against each other, and batches volume steps that
+//! queue up behind a slow tool. Display brightness is the compositor's own
+//! (see `crownpositor_display::brightness`); only its OSD comes through here.
 
 mod audio;
 mod brightness;
@@ -103,6 +103,49 @@ impl Control {
 enum Request {
     Apply(Control),
     Show(Level),
+    LowerVolume { first: Step, remaining: Step },
+}
+
+impl Request {
+    /// Keyboard backlights round each step to a hardware level. Volume changes
+    /// can merge in one direction, but the first decrease must apply the 100%
+    /// limit before further steps if another tool amplified the sink.
+    fn absorb(&mut self, next: &Self) -> bool {
+        let Self::Apply(Control::Volume(more)) = next else {
+            return false;
+        };
+        match self {
+            Self::Apply(Control::Volume(first)) if first.0 < 0 && more.0 < 0 => {
+                *self = Self::LowerVolume {
+                    first: *first,
+                    remaining: *more,
+                };
+            }
+            Self::Apply(Control::Volume(step)) if step.0 > 0 && more.0 > 0 => {
+                step.0 = step.0.saturating_add(more.0).min(100);
+            }
+            Self::LowerVolume { remaining, .. } if more.0 < 0 => {
+                remaining.0 = remaining.0.saturating_add(more.0).max(-100);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Read waiting steps just before each tool run. For an uninterrupted volume hold,
+/// only the run already in progress and one final batch can finish after
+/// release. A mute or a direction change starts a separate batch.
+fn merge_steps(
+    mut first: Request,
+    waiting: impl Iterator<Item = Request>,
+) -> (Request, Option<Request>) {
+    for next in waiting {
+        if !first.absorb(&next) {
+            return (first, Some(next));
+        }
+    }
+    (first, None)
 }
 
 /// The compositor's handle on the control worker.
@@ -136,12 +179,31 @@ impl Controls {
 
 async fn work(mut queue: UnboundedReceiver<Request>) {
     let mut osd = Osd::default();
-    while let Some(request) = queue.recv().await {
+    let mut pending = None;
+    loop {
+        let first = match pending.take() {
+            Some(request) => request,
+            None => match queue.recv().await {
+                Some(request) => request,
+                None => return,
+            },
+        };
+        let count = queue.len();
+        let waiting = std::iter::from_fn(|| queue.try_recv().ok()).take(count);
+        let (request, next) = merge_steps(first, waiting);
+        pending = next;
         let level = match request {
             Request::Apply(control) => tokio::task::spawn_blocking(move || control.apply())
                 .await
                 .ok()
                 .flatten(),
+            Request::LowerVolume { first, remaining } => tokio::task::spawn_blocking(move || {
+                audio::step_volume(first)?;
+                audio::step_volume(remaining)
+            })
+            .await
+            .ok()
+            .flatten(),
             Request::Show(level) => Some(level),
         };
         if let Some(level) = level {
@@ -153,6 +215,40 @@ async fn work(mut queue: UnboundedReceiver<Request>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn merged(controls: &[Control]) -> Vec<Control> {
+        let mut requests = controls.iter().copied().map(Request::Apply);
+        let mut pending = requests.next();
+        let mut result = Vec::new();
+        while let Some(first) = pending {
+            let (batch, next) = merge_steps(first, &mut requests);
+            match batch {
+                Request::Apply(control) => result.push(control),
+                Request::LowerVolume { first, remaining } => {
+                    result.extend([Control::Volume(first), Control::Volume(remaining)]);
+                }
+                Request::Show(_) => unreachable!(),
+            }
+            pending = next;
+        }
+        result
+    }
+
+    #[test]
+    fn a_hold_queued_behind_a_mute_needs_one_final_run() {
+        let up = Control::Volume(Step(5));
+        let (_, pending) = merge_steps(
+            Request::Apply(Control::ToggleMute),
+            [Request::Apply(up)].into_iter(),
+        );
+        let Some(first) = pending else {
+            panic!("the mute consumed a volume step");
+        };
+        let repeats = [up; 12].into_iter().map(Request::Apply);
+        let (last, next) = merge_steps(first, repeats);
+        assert!(matches!(last, Request::Apply(Control::Volume(Step(65)))));
+        assert!(next.is_none());
+    }
 
     #[test]
     fn steps_read_with_or_without_a_percent_sign() {
@@ -183,6 +279,57 @@ mod tests {
             Ok(Control::Media(MediaCommand::PlayPause))
         );
         assert!(Control::parse("mic", "+5").is_err());
+    }
+
+    #[test]
+    fn waiting_volume_increases_become_one() {
+        let up = Control::Volume(Step(5));
+        assert_eq!(merged(&[up]), [up]);
+        assert_eq!(merged(&[up, up, up]), [Control::Volume(Step(15))]);
+    }
+
+    #[test]
+    fn keyboard_steps_keep_their_individual_rounding() {
+        for step in [34, -34] {
+            let key = Control::KeyboardBrightness(Step(step));
+            assert_eq!(merged(&[key, key]), [key, key]);
+        }
+    }
+
+    #[test]
+    fn a_mute_between_two_steps_keeps_its_place() {
+        let up = Control::Volume(Step(5));
+        assert_eq!(
+            merged(&[up, up, Control::ToggleMute, Control::ToggleMute, up]),
+            [
+                Control::Volume(Step(10)),
+                Control::ToggleMute,
+                Control::ToggleMute,
+                up
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_up_and_a_step_down_do_not_cancel_out() {
+        let (up, down) = (Control::Volume(Step(5)), Control::Volume(Step(-5)));
+        assert_eq!(merged(&[up, down, down]), [up, down, down]);
+    }
+
+    #[test]
+    fn the_first_decrease_limits_an_amplified_sink() {
+        let down = Control::Volume(Step(-5));
+        assert_eq!(
+            merged(&[down, down, down]),
+            [down, Control::Volume(Step(-10))]
+        );
+    }
+
+    #[test]
+    fn a_merged_step_stays_within_the_full_range() {
+        let volume = |step| Control::Volume(Step(step));
+        assert_eq!(merged(&[volume(60); 4]), [volume(100)]);
+        assert_eq!(merged(&[volume(-60); 4]), [volume(-60), volume(-100)]);
     }
 
     #[test]
