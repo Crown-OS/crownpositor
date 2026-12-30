@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from nested_session import Usage, wait_for
+from nested_session import NestedSession, Usage, wait_for
 
 
 class NestedSessionTest(unittest.TestCase):
@@ -10,6 +10,15 @@ class NestedSessionTest(unittest.TestCase):
         probe.poll.return_value = 7
         with self.assertRaisesRegex(RuntimeError, "probe exited with 7"):
             wait_for(lambda: False, [probe], seconds=0)
+
+    def test_an_exited_probe_invalidates_measurements_even_after_a_clean_exit(self):
+        probe = Mock(args=["probe"], returncode=0)
+        probe.poll.return_value = 0
+        session = Mock(processes=[probe])
+        with self.assertRaisesRegex(RuntimeError, "probe exited with 0"):
+            NestedSession.usage(session)
+        with self.assertRaisesRegex(RuntimeError, "probe exited with 0"):
+            NestedSession.log(session, "client.log")
 
     def test_the_deadline_applies_even_if_the_probe_is_running(self):
         with self.assertRaises(TimeoutError):

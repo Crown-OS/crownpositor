@@ -25,12 +25,16 @@ def stop(process):
             process.wait()
 
 
+def require_running(processes):
+    for process in processes:
+        if process.poll() is not None:
+            raise RuntimeError(f"{process.args[0]} exited with {process.returncode}")
+
+
 def wait_for(predicate, processes, seconds=90, interval=0.1):
     deadline = time.monotonic() + seconds
     while not predicate():
-        for process in processes:
-            if process.poll() is not None:
-                raise RuntimeError(f"{process.args[0]} exited with {process.returncode}")
+        require_running(processes)
         if time.monotonic() > deadline:
             raise TimeoutError("Timed out waiting for the nested compositor")
         time.sleep(interval)
@@ -76,7 +80,8 @@ class NestedSession(ExitStack):
         self.examples = examples
         self.trace = root / "host-protocol.log"
         self.client = dict(os.environ, XDG_RUNTIME_DIR=str(root), WAYLAND_DISPLAY=SOCKET)
-        self.client.pop("WORKSPACE", None)
+        for key in ("WORKSPACE", "CROWN_NESTED_NAMES", "CROWN_NESTED_EDID", "CROWN_DEBUG_SPIN"):
+            self.client.pop(key, None)
         config = root / "config"
         config.mkdir()
         probe = examples / "multi_monitor_probe"
@@ -100,6 +105,7 @@ class NestedSession(ExitStack):
             [compositor], env=environment, stdout=subprocess.DEVNULL, stderr=trace
         )
         self.callback(stop, self.compositor)
+        self.processes = [self.compositor]
         try:
             wait_for((root / SOCKET).is_socket, [self.compositor])
         except BaseException:
@@ -113,6 +119,7 @@ class NestedSession(ExitStack):
             [self.examples / probe, *map(str, arguments)], env=environment, stdout=output
         )
         self.callback(stop, process)
+        self.processes.append(process)
         return process
 
     def run(self, probe, *arguments):
@@ -129,13 +136,15 @@ class NestedSession(ExitStack):
         wait_for(
             lambda: self.run("multi_monitor_probe", "placements").count(f"app_id={app_id} ")
             >= count,
-            [self.compositor],
+            self.processes,
         )
 
     def log(self, name):
+        require_running(self.processes)
         return PresentationLog.parse((self.root / name).read_text())
 
     def usage(self):
+        require_running(self.processes)
         process = Path("/proc") / str(self.compositor.pid)
         # The process name can hold spaces, so count the fields after it.
         fields = (process / "stat").read_text().rpartition(")")[2].split()
