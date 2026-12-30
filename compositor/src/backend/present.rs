@@ -2,6 +2,7 @@
 //! presentation feedback, FIFO and commit-timing barriers, and the record of
 //! which output each surface is mainly shown on, which all of those key off.
 
+mod held_commits;
 mod idle_callbacks;
 
 use std::{
@@ -40,6 +41,7 @@ use crate::{
     rendering::cursor::Cursor,
     shell::{Shell, tile::Tile, workspace::Workspace},
     state::{CommonState, State},
+    utils::mode::output_refresh_interval,
 };
 
 /// How often a surface nobody can see still hears a frame callback: enough to
@@ -204,9 +206,10 @@ pub fn track_primary_scanout(
 }
 
 /// Lets through every `wp_commit_timer_v1` commit due by the time this frame
-/// is shown. Returns whether a later one is still waiting, which keeps the
-/// output rendering until it is due.
+/// is shown. Returns whether the output has to draw its next refresh for a
+/// later one. For a commit further away it sleeps until just before.
 pub fn signal_commit_timers(
+    common: &CommonState,
     shell: &Shell,
     output: &Output,
     cursor: &Cursor,
@@ -214,7 +217,7 @@ pub fn signal_commit_timers(
     released: &mut ReleasedClients,
 ) -> bool {
     let deadline = Time::<Monotonic>::from(presentation_time);
-    let mut waiting = false;
+    let mut next_due: Option<Duration> = None;
     for_each_surface(shell, output, cursor, |surface, data| {
         let Some(barriers) = data.data_map.get::<CommitTimerBarrierStateUserData>() else {
             return;
@@ -225,9 +228,20 @@ pub fn signal_commit_timers(
         if barriers.signal_until(deadline) {
             released.insert(surface);
         }
-        waiting |= barriers.next_deadline().is_some();
+        let due = barriers
+            .next_deadline()
+            .map(|due| Time::<Monotonic>::from(due).into());
+        next_due = [next_due, due].into_iter().flatten().min();
     });
-    waiting
+    next_due.is_some_and(|due| {
+        held_commits::draw_on_time(
+            common,
+            output,
+            due,
+            presentation_time,
+            output_refresh_interval(output),
+        )
+    })
 }
 
 /// Releases the `wp_fifo_v1` barrier of everything this output shows, and of

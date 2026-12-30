@@ -123,8 +123,8 @@ pub struct Surface {
     /// What clients shown here are told to allocate. `None` when the feedback
     /// could not be built; they keep the global default then.
     pub feedback: Option<SurfaceFeedback>,
-    /// A `wp_commit_timer_v1` commit is waiting for a later frame, so every
-    /// vblank has to render until it is due.
+    /// A `wp_commit_timer_v1` commit is due within a refresh or so, so every
+    /// vblank has to render until then.
     pub commit_timers_waiting: bool,
     retry_frame: bool,
     /// Async page flips for a game that asked to tear. `None` when the driver
@@ -580,6 +580,7 @@ fn signal_commit_timers(
     let State {
         backend,
         shell,
+        common,
         input,
         ..
     } = state;
@@ -591,6 +592,7 @@ fn signal_commit_timers(
         return released;
     };
     surface.commit_timers_waiting = present::signal_commit_timers(
+        common,
         shell,
         &surface.output,
         &input.cursor,

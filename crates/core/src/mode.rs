@@ -1,10 +1,30 @@
 //! The one spelling of an output mode: `"2560x1440@144.000"`, or
 //! `"2560x1440"` for the fastest refresh at that size.
 
+use std::time::Duration;
+
 use smithay::{
-    output::Mode,
+    output::{Mode, Output},
     utils::{Physical, Size},
 };
+
+/// The interval to use for an output that does not say its refresh rate.
+pub const UNKNOWN_REFRESH_INTERVAL: Duration = Duration::from_millis(16);
+
+/// The time between two refreshes, or `None` when the rate is unknown.
+pub fn refresh_interval(mode: Mode) -> Option<Duration> {
+    let millihertz = u64::try_from(mode.refresh).ok()?;
+    1_000_000_000_000_u64
+        .checked_div(millihertz)
+        .map(Duration::from_nanos)
+}
+
+pub fn output_refresh_interval(output: &Output) -> Duration {
+    output
+        .current_mode()
+        .and_then(refresh_interval)
+        .unwrap_or(UNKNOWN_REFRESH_INTERVAL)
+}
 
 /// How far a requested refresh may be from an advertised one and still name
 /// it. One hertz, in millihertz, because clients round millihertz differently.

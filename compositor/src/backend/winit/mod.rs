@@ -277,12 +277,13 @@ fn init_dmabuf(
 }
 
 /// Winit has no presentation clock, so "the frame about to be drawn" is now.
-/// A later timed commit still waiting keeps frames coming.
+/// A timed commit that is almost due keeps frames coming.
 fn signal_commit_timers(state: &mut State) -> ReleasedClients {
     let mut released = ReleasedClients::default();
     let State {
         backend,
         shell,
+        common,
         input,
         wayland,
         ..
@@ -293,6 +294,7 @@ fn signal_commit_timers(state: &mut State) -> ReleasedClients {
     let presentation_time = wayland.clock.now().into();
     for output in winit.connected_outputs() {
         let waiting = present::signal_commit_timers(
+            common,
             shell,
             &output,
             &input.cursor,

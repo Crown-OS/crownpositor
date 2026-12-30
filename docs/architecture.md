@@ -41,7 +41,8 @@ the application, or pass them to a generic service at construction time.
 2. KMS samples one target time for both timed commits and animation sampling.
    Each monitor advances its own springs. Protocol tracks follow their surface
    across outputs and ignore older targets. A nested viewport which just
-   settled still needs its last repaint.
+   settled still needs its last repaint. An output sleeps when its next timed
+   commit is more than one refresh away, and a timer wakes it.
 3. Display and capture use `FrameRequest::prepare` to apply bounds, transforms,
    lock and fullscreen effect policy. The application builds the element list
    from the live shell. Each optional shader is initialized independently.

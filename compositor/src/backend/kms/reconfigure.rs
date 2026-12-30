@@ -20,6 +20,7 @@ use crate::{
         kms::{KmsState, surface::Surface},
     },
     brightness::CardNode,
+    utils::mode::refresh_interval,
 };
 
 /// Whether a mode can actually be set on this output, without setting it.
@@ -101,11 +102,6 @@ pub fn vrr_enabled(kms: &KmsState, output: &Output) -> bool {
         .flat_map(|device| device.surfaces.values())
         .find(|surface| surface.output == *output)
         .is_some_and(|surface| surface.compositor.vrr_enabled())
-}
-
-fn refresh_interval(mode: Mode) -> Option<std::time::Duration> {
-    (mode.refresh > 0)
-        .then(|| std::time::Duration::from_nanos(1_000_000_000_000 / mode.refresh as u64))
 }
 
 fn find_drm_mode(
