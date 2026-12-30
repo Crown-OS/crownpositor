@@ -9,11 +9,9 @@
 
 use std::{collections::VecDeque, time::Duration};
 
-/// Motion older than this is dropped before differentiating.
+/// Motion older than this is dropped before differentiating. Fingers that rest
+/// this long and then lift must not fling.
 const WINDOW: Duration = Duration::from_millis(150);
-/// Fraction of velocity retained per millisecond of stillness before the
-/// release. Fingers that come to a stop and then lift must not fling.
-const DECAY_PER_MS: f64 = 0.997;
 
 #[derive(Debug, Clone, Copy)]
 struct Sample {
@@ -61,8 +59,7 @@ impl VelocityTracker {
         self.trim(at);
     }
 
-    /// Units per second at `at`, decayed by however long the input has been
-    /// still.
+    /// Units per second at `at`, fading to zero as the input stays still.
     pub fn velocity(&self, at: Duration) -> (f64, f64) {
         let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
             return (0.0, 0.0);
@@ -72,18 +69,18 @@ impl VelocityTracker {
             return (0.0, 0.0);
         }
 
-        let idle = at.saturating_sub(last.at).as_secs_f64() * 1000.0;
-        let decay = DECAY_PER_MS.powf(idle);
+        let idle = at.saturating_sub(last.at);
+        let fade = (1.0 - idle.div_duration_f64(WINDOW)).max(0.0);
 
         (
-            (last.position.0 - first.position.0) / span * decay,
-            (last.position.1 - first.position.1) / span * decay,
+            (last.position.0 - first.position.0) / span * fade,
+            (last.position.1 - first.position.1) / span * fade,
         )
     }
 
-    /// Always leaves two samples behind, so a gesture that pauses and then
-    /// lifts still has a span to differentiate over rather than reporting a
-    /// hard zero.
+    /// Always leaves two samples behind, so motion that resumes after a pause
+    /// still has a span to differentiate over rather than reporting a hard
+    /// zero.
     fn trim(&mut self, now: Duration) {
         while self.samples.len() > 2
             && self
@@ -174,6 +171,31 @@ mod tests {
             rested < moving * 0.5,
             "{rested} is not much slower than {moving}"
         );
+    }
+
+    #[test]
+    fn a_pause_as_long_as_the_window_stops_the_fling() {
+        let mut tracker = VelocityTracker::default();
+        tracker.begin(ms(0));
+        for frame in 1..=20 {
+            tracker.push((10.0, -10.0), ms(frame * 10));
+        }
+
+        assert_eq!(tracker.velocity(ms(200) + WINDOW), (0.0, 0.0));
+        assert_eq!(tracker.velocity(ms(500)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_lift_right_after_the_last_motion_keeps_the_fling() {
+        let mut tracker = VelocityTracker::default();
+        tracker.begin(ms(0));
+        for frame in 1..=10 {
+            tracker.push((10.0, 0.0), ms(frame * 10));
+        }
+
+        let moving = tracker.velocity(ms(100)).0;
+        let lifted = tracker.velocity(ms(120)).0;
+        assert!(lifted >= moving * 0.85, "{lifted} against {moving}");
     }
 
     #[test]
