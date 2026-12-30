@@ -92,10 +92,17 @@ pub fn activate(output: &str, numbers: &[usize]) -> anyhow::Result<()> {
     for (step, number) in numbers.iter().enumerate() {
         if step > 0 {
             sleep(SWITCH_GAP);
+            queue.roundtrip(&mut state)?;
         }
-        number
-            .checked_sub(1)
-            .and_then(|index| state.on_output(output)?.get(index))
+        let name = number.to_string();
+        let handles = state
+            .on_output(output)
+            .with_context(|| format!("unknown output {output}"))?;
+        state
+            .workspaces
+            .iter()
+            .find(|(handle, workspace)| workspace.name == name && handles.contains(handle))
+            .map(|(handle, _)| handle)
             .with_context(|| format!("{output} has no workspace {number}"))?
             .activate();
         manager.commit();
