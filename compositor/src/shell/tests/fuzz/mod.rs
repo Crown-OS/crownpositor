@@ -21,7 +21,7 @@ use rules::{Violation, violation};
 use world::World;
 
 /// Rules the shell is known to break. Fixing one means taking it out of here.
-const KNOWN: [&str; 1] = ["tiled-on-floating"];
+const KNOWN: [&str; 0] = [];
 
 thread_local! {
     static EXPECTS_PANICS: Cell<bool> = const { Cell::new(false) };

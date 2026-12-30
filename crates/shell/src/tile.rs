@@ -104,6 +104,8 @@ pub struct Tile {
     restore_state: WindowState,
     /// Kept current while floating, so Floating -> Tiled -> Floating is lossless.
     floating_rect: Rectangle<i32, Logical>,
+    /// The content size the client chose before it was given one.
+    own_size: Size<i32, Logical>,
 
     /// What the layout decided — the geometry authority.
     target: Rectangle<i32, Logical>,
@@ -192,6 +194,7 @@ impl Tile {
         } else {
             WindowState::Tiled
         };
+        let own_size = window.geometry().size;
 
         Self {
             id,
@@ -200,6 +203,7 @@ impl Tile {
             state,
             restore_state: state,
             floating_rect: Rectangle::default(),
+            own_size,
             target: Rectangle::default(),
             sent: None,
             size_authority: if state.is_floating() {
@@ -814,26 +818,46 @@ impl Tile {
         self.set_state(self.restore_state);
     }
 
-    /// Turns a tiled window loose at the size it should float at.
+    /// Where the window goes when it leaves an overriding state, or the state
+    /// it is in when nothing overrides it.
+    pub fn resting_state(&self) -> WindowState {
+        match self.state {
+            WindowState::Tiled | WindowState::Floating => self.state,
+            WindowState::Snapped(_) | WindowState::Maximized | WindowState::Fullscreen => {
+                self.restore_state
+            }
+        }
+    }
+
+    /// Turns a tiled window loose at the size it should float at. A maximized,
+    /// fullscreen or snapped one stays as it is and floats once it is restored.
     ///
     /// A window that has floated before returns to the rect it left; one that
     /// never has takes the size its client asked for, which is what it would
     /// have opened at had the workspace been floating all along.
     pub fn float_into(&mut self, area: Rectangle<i32, Logical>, cascade: usize) {
+        let state = self.state;
         // The state has to move first: the insets the frame is built from
         // depend on it, and a tiled window reports none.
         self.set_state(WindowState::Floating);
         self.floating_rect = if self.floating_rect.is_empty() {
-            placement::initial_rect(
-                self.window.geometry().size,
-                self.insets(),
-                area,
-                None,
-                cascade,
-            )
+            placement::initial_rect(self.own_size, self.insets(), area, None, cascade)
         } else {
             placement::clamp_into(self.floating_rect, area)
         };
+        if !state.is_tiled() {
+            self.set_state(state);
+        }
+    }
+
+    /// Hands the window to the layout. A maximized or fullscreen one stays as
+    /// it is and is tiled once it is restored.
+    pub fn join_layout(&mut self) {
+        let state = self.state;
+        self.set_state(WindowState::Tiled);
+        if matches!(state, WindowState::Maximized | WindowState::Fullscreen) {
+            self.set_state(state);
+        }
     }
 
     /// Toggles between tiled and floating, keeping the current rect as the

@@ -233,7 +233,7 @@ impl Workspace {
         match mode {
             WorkspaceMode::Floating => {
                 for (cascade, tile) in self.tiles.iter_mut().enumerate() {
-                    if tile.state().is_tiled() {
+                    if tile.resting_state().is_tiled() {
                         tile.float_into(area, cascade);
                     }
                 }
@@ -241,9 +241,7 @@ impl Workspace {
             }
             WorkspaceMode::Tiling => {
                 for tile in &mut self.tiles {
-                    if tile.state().floats_above() {
-                        tile.set_state(WindowState::Tiled);
-                    }
+                    tile.join_layout();
                 }
             }
         }
@@ -281,7 +279,7 @@ impl Workspace {
         // as. Without this a new window would be laid out by the tiling layout
         // on a workspace that has none — the single place a tile joins a
         // workspace is the only place that cannot be forgotten.
-        if self.mode.is_floating() && tile.state().is_tiled() {
+        if self.mode.is_floating() && tile.resting_state().is_tiled() {
             tile.float_into(self.area, self.tiles.len());
         }
 
