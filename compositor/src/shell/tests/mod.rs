@@ -17,6 +17,8 @@ mod overview_scope;
 mod windows;
 mod workspace_scope;
 
+use std::time::Duration;
+
 use anyhow::Context;
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -475,7 +477,6 @@ fn the_top_left_monitor_is_primary_without_a_panel() -> anyhow::Result<()> {
 
 #[test]
 fn physical_frames_leave_virtual_and_other_monitor_clocks_alone() -> anyhow::Result<()> {
-    use std::time::Duration;
     let mut fixture = Fixture::new()?;
     let physical = fixture.plug("DP-1", (1920, 1080));
     let other = fixture.plug("DP-2", (1920, 1080));
@@ -500,5 +501,57 @@ fn physical_frames_leave_virtual_and_other_monitor_clocks_alone() -> anyhow::Res
             .tick_animation_clock(now + Duration::from_millis(7));
         assert!((dt - 0.007).abs() < 1e-6);
     }
+    Ok(())
+}
+
+const SIXTY_HERTZ: Duration = Duration::from_nanos(16_666_667);
+
+/// How far a workspace switch has come after its first frame, when the
+/// output rested for `rest` before it.
+fn first_switch_frame(rest: Duration) -> anyhow::Result<f64> {
+    let mut fixture = Fixture::new()?;
+    let output = fixture.plug("DP-1", (1920, 1080));
+    let id = fixture.monitor(&output)?.id();
+    fixture.shell.ensure_workspace(id, 1);
+    let start = Duration::from_secs(3);
+    fixture
+        .shell
+        .advance_output_animations(&output, start, None);
+
+    assert!(fixture.shell.activate_index(id, 1));
+    fixture
+        .shell
+        .advance_output_animations(&output, start + rest + SIXTY_HERTZ, None);
+    fixture
+        .monitor(&output)?
+        .visible_workspaces()
+        .map(|(_, position)| position.x)
+        .find(|x| *x <= 0.0)
+        .map(f64::abs)
+        .context("no workspace is leaving")
+}
+
+#[test]
+fn an_animation_starts_the_same_after_a_rest_as_on_a_busy_output() -> anyhow::Result<()> {
+    let busy = first_switch_frame(Duration::ZERO)?;
+    let rested = first_switch_frame(Duration::from_secs(30))?;
+    assert!(busy > 0.0);
+    assert!(
+        (rested - busy).abs() < 0.01,
+        "the first frame moved {rested} px after a rest and {busy} px without one"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_late_frame_in_the_middle_of_an_animation_catches_up() -> anyhow::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let output = fixture.plug("DP-1", (1920, 1080));
+    let monitor = fixture.shell.monitor_mut(&output).context("no monitor")?;
+    let late = 0.03;
+    monitor.note_motion(true);
+    assert_eq!(monitor.motion_step(late), late);
+    monitor.note_motion(false);
+    assert!((monitor.motion_step(late) - SIXTY_HERTZ.as_secs_f32()).abs() < 1e-6);
     Ok(())
 }

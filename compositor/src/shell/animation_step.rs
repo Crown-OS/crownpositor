@@ -32,16 +32,19 @@ impl Shell {
             return;
         };
         let id = monitor.id();
-        let dt = delta.unwrap_or_else(|| monitor.tick_animation_clock(target));
-        if self
+        let elapsed = delta.unwrap_or_else(|| monitor.tick_animation_clock(target));
+        let dt = monitor.motion_step(elapsed);
+        let previews_snap = self
             .snap_previews
             .get()
-            .is_some_and(|preview| preview.output() == id)
-        {
+            .is_some_and(|preview| preview.output() == id);
+        if previews_snap {
             self.snap_previews.step(dt);
         }
         step_monitor(monitor, dt, &self.choreography);
-        if !monitor.is_animating() {
+        let monitor_moves = monitor.is_animating();
+        monitor.note_motion(monitor_moves || previews_snap && self.snap_previews.is_animating());
+        if !monitor_moves {
             monitor.settle_animations();
         }
         self.relayout_window_controls(|owner| owner == id);

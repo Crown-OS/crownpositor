@@ -186,6 +186,8 @@ pub struct Monitor {
     agent_tile_count: usize,
     /// The presentation times this monitor's springs stepped to.
     animation_clock: Clock,
+    /// Whether a spring was still in motion after the last step.
+    springs_in_motion: bool,
 }
 
 impl Monitor {
@@ -224,6 +226,7 @@ impl Monitor {
             control_mark: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
+            springs_in_motion: false,
         };
         monitor.add_workspace();
         monitor
@@ -618,6 +621,21 @@ impl Monitor {
     /// stepped to, to `target`.
     pub fn tick_animation_clock(&mut self, target: Duration) -> f32 {
         self.animation_clock.tick_to(target)
+    }
+
+    /// The part of `elapsed` that belongs to this step. While the springs
+    /// were at rest the clock ran on, and motion that starts now would skip
+    /// ahead by that time, so its first step is one refresh at most.
+    pub fn motion_step(&self, elapsed: f32) -> f32 {
+        if self.springs_in_motion {
+            elapsed
+        } else {
+            elapsed.min(mode::output_refresh_interval(&self.output).as_secs_f32())
+        }
+    }
+
+    pub fn note_motion(&mut self, in_motion: bool) {
+        self.springs_in_motion = in_motion;
     }
 
     pub fn is_switching(&self) -> bool {
@@ -1071,6 +1089,7 @@ mod tests {
             control_mark: None,
             agent_tile_count: 0,
             animation_clock: Clock::new(),
+            springs_in_motion: false,
         };
         for _ in 0..workspaces {
             monitor.workspaces.push(Workspace::new(
