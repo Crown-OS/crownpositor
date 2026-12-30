@@ -35,6 +35,8 @@ pub mod secret_consent;
 pub mod secret_typing;
 pub mod session_accessibility;
 pub mod session_env;
+#[cfg(test)]
+mod test_session;
 pub mod text_input_purposes;
 mod visibility;
 mod wayland;
