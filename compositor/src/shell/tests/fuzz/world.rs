@@ -217,6 +217,7 @@ impl World {
             };
             tile.set_floating_rect(placement::keep_grip(restored, from, grip));
             tile.set_state(WindowState::Floating);
+            shell.lift_if_floating(id);
             shell.refresh();
         }
         let tile = shell.tile_mut(id)?;

@@ -237,6 +237,7 @@ impl Workspace {
                         tile.float_into(area, cascade);
                     }
                 }
+                self.raise_focused();
             }
             WorkspaceMode::Tiling => {
                 for tile in &mut self.tiles {
@@ -309,6 +310,7 @@ impl Workspace {
         self.focus_stack.retain(|existing| *existing != id);
         if self.focus == Some(id) {
             self.focus = self.most_recent_unminimized();
+            self.raise_focused();
             self.dirty.focus = true;
         }
 
@@ -340,10 +342,24 @@ impl Workspace {
 
     /// Moves window `id` to the top of the floating windows when it floats
     /// but still sits among the tiled ones, where [`Self::push_tile`] would
-    /// have put it.
+    /// have put it. Only the focused window stays above it.
     pub fn lift_if_floating(&mut self, id: WindowId) {
         if let Some(index) = self.tiles.iter().position(|tile| tile.id() == id) {
             lift_floating(&mut self.tiles, index, Tile::floats);
+        }
+        self.raise_focused();
+    }
+
+    /// Puts the focused window on top of the other floating ones, if it
+    /// floats itself.
+    pub fn raise_focused(&mut self) {
+        let focused = self
+            .tiles
+            .iter()
+            .position(|tile| Some(tile.id()) == self.focus && tile.floats());
+        if let Some(index) = focused {
+            let tile = self.tiles.remove(index);
+            self.tiles.push(tile);
         }
     }
 
@@ -358,20 +374,16 @@ impl Workspace {
     }
 
     pub fn focus_window(&mut self, id: WindowId) -> bool {
-        // Floating windows raise within their subsequence when focused, and
-        // again when they have the focus: a window that opened without it may
-        // be above them.
-        if self.tile(id).is_some_and(Tile::floats)
-            && let Some(index) = self.tiles.iter().position(|tile| tile.id() == id)
-        {
-            let tile = self.tiles.remove(index);
-            self.tiles.push(tile);
+        if self.focus == Some(id) {
+            // A window that opened without focus may cover this one.
+            self.raise_focused();
+            return false;
         }
-
-        if !self.contains(id) || self.focus == Some(id) {
+        if !self.contains(id) {
             return false;
         }
         self.focus = Some(id);
+        self.raise_focused();
         self.focus_stack.retain(|existing| *existing != id);
         self.focus_stack.push(id);
         self.dirty.focus = true;
@@ -387,6 +399,7 @@ impl Workspace {
         tile.minimize(origin);
         if self.focus == Some(id) {
             self.focus = self.most_recent_unminimized();
+            self.raise_focused();
             self.dirty.focus = true;
         }
         self.dirty.layout = true;
