@@ -581,6 +581,7 @@ impl State {
 
         tile.set_floating_rect(placement::keep_grip(restored, from, grip));
         tile.set_state(crate::shell::tile::WindowState::Floating);
+        self.shell.lift_if_floating(id);
         self.shell.refresh();
     }
 
