@@ -12,8 +12,6 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 
-/// Never the user's own config: a nested disable would be saved there.
-const SCRATCH: &str = "/tmp/crownos-nested-m0";
 const NESTED_SOCKET: &str = "wayland-1";
 const STARTUP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
@@ -31,6 +29,8 @@ impl Drop for KilledOnDrop {
 struct Session {
     runtime: PathBuf,
     probe: PathBuf,
+    _compositor: KilledOnDrop,
+    _scratch: tempfile::TempDir,
 }
 
 impl Session {
@@ -43,6 +43,39 @@ impl Session {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         command
+    }
+
+    fn wait_for_window(&self, app_id: &str, monitor: &str) -> anyhow::Result<String> {
+        let expected = format!("app_id={app_id} output={monitor} ");
+        wait_until(&expected, || {
+            let placement = self.probe().arg("placements").output().ok()?;
+            String::from_utf8_lossy(&placement.stdout)
+                .lines()
+                .find(|line| line.contains(&expected))
+                .map(str::to_owned)
+        })
+    }
+
+    fn move_window(&self, app_id: &str, monitor: &str) -> anyhow::Result<String> {
+        let moved = self.probe().args(["move", app_id, monitor]).output()?;
+        ensure!(moved.status.success(), "move to {monitor} failed");
+        self.wait_for_window(app_id, monitor)
+    }
+
+    fn animate(&self) -> anyhow::Result<KilledOnDrop> {
+        Ok(KilledOnDrop(
+            self.probe()
+                .args(["spawn", "1", "--app-id", APP_ID, "--animate"])
+                .stdout(std::fs::File::create(self.runtime.join("animation.log"))?)
+                .spawn()?,
+        ))
+    }
+
+    fn frames(&self) -> std::io::Result<usize> {
+        Ok(std::fs::read_to_string(self.runtime.join("animation.log"))?
+            .lines()
+            .filter(|line| *line == "frame 0")
+            .count())
     }
 }
 
@@ -57,9 +90,7 @@ fn wait_until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> anyhow::Re
     bail!("timed out waiting for {what}")
 }
 
-#[test]
-#[ignore = "needs a host Wayland display"]
-fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
+fn start_session() -> anyhow::Result<Session> {
     let host_runtime = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
     let host_display = std::env::var_os("WAYLAND_DISPLAY").context("no host display")?;
     let host_socket = Path::new(&host_runtime).join(host_display);
@@ -74,9 +105,9 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         "build the probe first: cargo build --example multi_monitor_probe"
     );
 
-    let scratch = Path::new(SCRATCH).join(std::process::id().to_string());
-    let runtime = scratch.join("run");
-    let config = scratch.join("config");
+    let scratch = tempfile::tempdir()?;
+    let runtime = scratch.path().join("run");
+    let config = scratch.path().join("config");
     std::fs::create_dir_all(&runtime)?;
     std::fs::create_dir_all(&config)?;
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))?;
@@ -88,7 +119,7 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         ),
     )?;
 
-    let _compositor = KilledOnDrop(
+    let compositor = KilledOnDrop(
         Command::new(&compositor)
             .env("CROWN_BACKEND", "winit")
             .env("CROWN_NESTED_OUTPUTS", "2")
@@ -106,7 +137,18 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
         runtime.join(NESTED_SOCKET).exists().then_some(())
     })?;
 
-    let session = Session { runtime, probe };
+    Ok(Session {
+        runtime,
+        probe,
+        _compositor: compositor,
+        _scratch: scratch,
+    })
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
+    let session = start_session()?;
     let _windows = KilledOnDrop(
         session
             .probe()
@@ -126,6 +168,72 @@ fn windows_map_on_the_first_nested_output() -> anyhow::Result<()> {
     for line in &placements {
         assert!(line.contains(" output=winit-1 "), "{line}");
     }
-    let _ = std::fs::remove_dir_all(&scratch);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn a_window_keeps_drawing_after_moving_between_equal_outputs() -> anyhow::Result<()> {
+    let session = start_session()?;
+    let _window = session.animate()?;
+    session.wait_for_window(APP_ID, "winit-1")?;
+    for (step, monitor) in ["winit-1", "winit-2", "winit-1"].into_iter().enumerate() {
+        if step != 0 {
+            session.move_window(APP_ID, monitor)?;
+        }
+        // Count only frames after the move animation. A hidden window gets
+        // at most one callback per second.
+        sleep(Duration::from_secs(1));
+        let before = session.frames()?;
+        sleep(Duration::from_secs(2));
+        let frames = session.frames()?.saturating_sub(before);
+        println!("{monitor} delivered {frames} callbacks in two seconds");
+        ensure!(frames > 5, "the window stopped drawing on {monitor}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a host Wayland display"]
+fn a_tiled_window_receives_callbacks_during_a_resize_on_another_output() -> anyhow::Result<()> {
+    const NEIGHBOR: &str = "nested-tile-neighbor";
+    let session = start_session()?;
+    for monitor in ["winit-1", "winit-2"] {
+        let mode = session.probe().args(["mode", monitor, "tiling"]).output()?;
+        ensure!(mode.status.success(), "cannot enable tiling on {monitor}");
+    }
+    let _neighbor = KilledOnDrop(
+        session
+            .probe()
+            .args(["spawn", "1", "--app-id", NEIGHBOR])
+            .spawn()?,
+    );
+    session.wait_for_window(NEIGHBOR, "winit-1")?;
+    session.move_window(NEIGHBOR, "winit-2")?;
+    let _window = session.animate()?;
+    let initial = session.wait_for_window(APP_ID, "winit-1")?;
+    wait_until("initial callbacks", || {
+        (session.frames().ok()? >= 10).then_some(())
+    })?;
+
+    let moved = session.move_window(APP_ID, "winit-2")?;
+    fn window_size(line: &str) -> anyhow::Result<&str> {
+        line.split_whitespace()
+            .find_map(|field| field.strip_prefix("rect="))
+            .and_then(|rect| rect.rsplit_once(','))
+            .map(|(_, size)| size)
+            .context("missing window size")
+    }
+    ensure!(
+        window_size(&moved)? != window_size(&initial)?,
+        "window did not resize"
+    );
+    // The resize effect can last over half a second. The client needs
+    // callbacks while it is active to supply a frame at the new size.
+    let before = session.frames()?;
+    sleep(Duration::from_millis(300));
+    let frames = session.frames()?.saturating_sub(before);
+    println!("received {frames} callbacks while resizing");
+    ensure!(frames >= 2, "frame callbacks stalled during resize");
     Ok(())
 }

@@ -101,6 +101,11 @@ fn a_captured_window_keeps_its_frame_callbacks() -> anyhow::Result<()> {
     // One after the other: a slow machine captures two at once below the refresh rate.
     let shown = report(start(&probe, &runtime, "1")?)?;
     let hidden = report(start(&probe, &runtime, "3")?)?;
+    // A final capture callback may still be in flight when the session ends.
+    assert!(
+        hidden["callbacks_afterwards"] <= hidden["idle_seconds"] + 1,
+        "a hidden window must return to at most one callback per second"
+    );
     for report in [shown, hidden] {
         assert_eq!(report["backwards"], 0, "frame callback times go forward");
         assert_eq!(report["refused_buffers"], 2, "one too wide, one too tall");

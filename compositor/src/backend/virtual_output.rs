@@ -296,6 +296,7 @@ pub fn begin_frames(state: &mut State) -> Vec<Output> {
     let mut released = ReleasedClients::default();
     for output in &outputs {
         let timed_commit_waits = present::signal_commit_timers(
+            &state.common,
             &state.shell,
             output,
             &state.input.cursor,

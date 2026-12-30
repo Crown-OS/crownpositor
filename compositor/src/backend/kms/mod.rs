@@ -22,6 +22,7 @@ pub mod head;
 pub mod head_names;
 pub mod lighting;
 pub use crownpositor_backend_kms::present_watch;
+pub use crownpositor_backend_kms::presentation;
 pub use crownpositor_backend_kms::props;
 pub use crownpositor_gpu::primary_gpu;
 pub mod reconfigure;

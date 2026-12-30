@@ -9,7 +9,12 @@
 //! stretch is why a fractional output looks soft.
 
 use smithay::{
-    desktop::{Window, find_popup_root_surface, layer_map_for_output, space::SpaceElement},
+    backend::renderer::element::{RenderElementStates, default_primary_scanout_output_compare},
+    desktop::{
+        Window, find_popup_root_surface, layer_map_for_output,
+        space::SpaceElement,
+        utils::{surface_primary_scanout_output, update_surface_primary_scanout_output},
+    },
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::Transform,
@@ -125,7 +130,22 @@ impl Shell {
             window.output_leave(from);
         }
         let preference = Preference::from(to);
+        let absent = RenderElementStates::default();
         window.with_surfaces(|surface, states| {
+            // The old output no longer visits this window. Retire its last
+            // presentation so it cannot keep the next output from pacing frames.
+            if let Some(previous) = surface_primary_scanout_output(surface, states)
+                && previous != *to
+            {
+                update_surface_primary_scanout_output(
+                    surface,
+                    &previous,
+                    states,
+                    None,
+                    &absent,
+                    default_primary_scanout_output_compare,
+                );
+            }
             to.enter(surface);
             preference.send(surface, states);
         });

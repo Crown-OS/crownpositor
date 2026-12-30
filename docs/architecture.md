@@ -8,8 +8,9 @@ protocols and client libraries retain their package names.
 
 ## Ownership
 
-Each directory under `crates/` builds a private `crownpositor-<directory>`
-library. Run `python3 scripts/check-workspace.py` to check dependency direction.
+Each directory in the table is at the workspace root. It builds a private
+`crownpositor-<directory>` library.
+Run `python3 scripts/check-workspace.py` to check dependency direction.
 A library may depend on earlier groups and existing shared packages. Only the
 application combines all groups. Keep callbacks that need application state in
 the application, or pass them to a generic service at construction time.
@@ -41,7 +42,9 @@ the application, or pass them to a generic service at construction time.
 2. KMS samples one target time for both timed commits and animation sampling.
    Each monitor advances its own springs. Protocol tracks follow their surface
    across outputs and ignore older targets. A nested viewport which just
-   settled still needs its last repaint.
+   settled still needs its last repaint. The first step after a rest is one
+   refresh at most, so motion does not skip ahead. An output sleeps when its
+   next timed commit is more than one refresh away, and a timer wakes it.
 3. Display and capture use `FrameRequest::prepare` to apply bounds, transforms,
    lock and fullscreen effect policy. The application builds the element list
    from the live shell. Each optional shader is initialized independently.

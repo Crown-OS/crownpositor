@@ -527,6 +527,10 @@ pub fn compare(state_parts: SceneParts<'_>, renderer: &mut GlesRenderer, output:
         harness.texture = Some(texture);
 
         let (w, h) = (size.w as usize, size.h as usize);
+        let threshold = std::env::var("CROWN_DEBUG_THRESHOLD")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(24u8);
         let mut count = 0usize;
         let mut worst = 0u8;
         let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
@@ -545,12 +549,7 @@ pub fn compare(state_parts: SceneParts<'_>, renderer: &mut GlesRenderer, output:
                     .map(|(a, b)| a.abs_diff(*b))
                     .max()
                     .unwrap_or(0);
-                if diff
-                    > std::env::var("CROWN_DEBUG_THRESHOLD")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(24u8)
-                {
+                if diff > threshold {
                     count += 1;
                     worst = worst.max(diff);
                     let sy = if flipped { h - 1 - y } else { y };

@@ -24,22 +24,22 @@ features = [
 ]
 
 [dependencies]
-crownpositor-capture = { path = "../crates/capture" }
-crownpositor-wayland = { path = "../crates/wayland" }
-crownpositor-input = { path = "../crates/input" }
-crownpositor-display = { path = "../crates/display" }
-crownpositor-session = { path = "../crates/session" }
-crownpositor-renderer = { path = "../crates/renderer" }
-crownpositor-effects = { path = "../crates/effects" }
-crownpositor-color = { path = "../crates/color" }
-crownpositor-backend-winit = { path = "../crates/backend-winit" }
-crownpositor-backend-kms = { path = "../crates/backend-kms" }
-crownpositor-backend = { path = "../crates/backend" }
-crownpositor-gpu = { path = "../crates/gpu" }
-crownpositor-shell = { path = "../crates/shell" }
-crownpositor-animation = { path = "../crates/animation" }
-crownpositor-layout = { path = "../crates/layout" }
-crownpositor-core = { path = "../crates/core" }
+crownpositor-capture = { path = "../capture" }
+crownpositor-wayland = { path = "../wayland" }
+crownpositor-input = { path = "../input" }
+crownpositor-display = { path = "../display" }
+crownpositor-session = { path = "../session" }
+crownpositor-renderer = { path = "../renderer" }
+crownpositor-effects = { path = "../effects" }
+crownpositor-color = { path = "../color" }
+crownpositor-backend-winit = { path = "../backend-winit" }
+crownpositor-backend-kms = { path = "../backend-kms" }
+crownpositor-backend = { path = "../backend" }
+crownpositor-gpu = { path = "../gpu" }
+crownpositor-shell = { path = "../shell" }
+crownpositor-animation = { path = "../animation" }
+crownpositor-layout = { path = "../layout" }
+crownpositor-core = { path = "../core" }
 config = { path = "../config" }
 depthcut = { path = "../depthcut" }
 lockscreen = { path = "../lockscreen", features = ["pam"] }
@@ -77,7 +77,7 @@ zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2
 # A `wlr-randr` stand-in for developing the output-management protocol, built
 # only for `examples/`. See `examples/wlr_outputs.rs`.
 [dev-dependencies]
-crownpositor-layout = { path = "../crates/layout", features = ["test-support"] }
+crownpositor-layout = { path = "../layout", features = ["test-support"] }
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
 wayland-protocols = { version = "0.32", default-features = false, features = ["staging", "unstable", "client"] }

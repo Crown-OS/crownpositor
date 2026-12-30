@@ -4,6 +4,8 @@
 //! dirty viewport into its own texture, then composites the textures into
 //! the window; the area of a viewport that is not connected stays dark grey.
 
+use std::time::Duration;
+
 use anyhow::{Context, anyhow};
 use crownpositor_renderer::frame::{FrameRequest, RenderPlan, SceneSnapshot};
 use smithay::{
@@ -13,16 +15,18 @@ use smithay::{
             Bind, Offscreen,
             damage::OutputDamageTracker,
             element::{
-                Kind,
+                Kind, RenderElementStates,
                 texture::{TextureRenderBuffer, TextureRenderElement},
             },
             gles::{GlesRenderer, GlesTarget, GlesTexture},
         },
     },
+    reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
     utils::{
         Buffer, Clock as MonotonicClock, Logical, Monotonic, Physical, Point, Rectangle, Scale,
         Size, Transform,
     },
+    wayland::presentation::Refresh,
 };
 
 use crate::{
@@ -111,6 +115,10 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         render_single(winit, &mut scene, capture)?
     };
 
+    // The host does not say when it showed the window. The best known time is
+    // that of the swap, with no claim of a clock or a refresh rate behind it.
+    let swapped: Duration = MonotonicClock::<Monotonic>::new().now().into();
+
     if let Some(first) = winit
         .viewports
         .first()
@@ -133,10 +141,21 @@ pub fn render(state: &mut State) -> anyhow::Result<ReleasedClients> {
         debug_frames::rebind(renderer, &framebuffer);
     }
 
-    let now = common.start_time.elapsed();
     for viewport in drawn.iter().filter_map(|index| winit.viewports.get(*index)) {
+        present::take_presentation_feedbacks(
+            scene.shell,
+            &viewport.output,
+            scene.cursor,
+            &RenderElementStates::default(),
+        )
+        .presented::<_, Monotonic>(
+            swapped,
+            Refresh::Unknown,
+            0,
+            wp_presentation_feedback::Kind::empty(),
+        );
         let cycle = RefreshCycle::next();
-        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, now, cycle);
+        present::send_frame_callbacks(scene.shell, &viewport.output, scene.cursor, common, cycle);
         present::signal_fifo_barriers(
             scene.shell,
             &viewport.output,

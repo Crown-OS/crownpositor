@@ -1,0 +1,18 @@
+[package]
+name = "crownpositor-wayland"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+protocols = { path = "../protocols" }
+smithay = { workspace = true, features = ["wayland_frontend","desktop"] }
+crownos-config.workspace = true
+crownos-ipc.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tracing-subscriber.workspace = true
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", default-features = false, features = ["client"] }

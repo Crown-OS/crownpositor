@@ -2,6 +2,9 @@
 //! presentation feedback, FIFO and commit-timing barriers, and the record of
 //! which output each surface is mainly shown on, which all of those key off.
 
+mod held_commits;
+mod idle_callbacks;
+
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -37,7 +40,8 @@ use smithay::{
 use crate::{
     rendering::cursor::Cursor,
     shell::{Shell, tile::Tile, workspace::Workspace},
-    state::State,
+    state::{CommonState, State},
+    utils::mode::output_refresh_interval,
 };
 
 /// How often a surface nobody can see still hears a frame callback: enough to
@@ -95,16 +99,19 @@ struct LastAnswered {
     barrier: AtomicU64,
 }
 
-/// Whether frame callbacks may go to a surface now. Only callbacks that wait
-/// use up the cycle, so the first commit after a pause is answered at once.
-fn may_answer_callbacks(data: &SurfaceData, cycle: RefreshCycle) -> bool {
-    let waiting = !data
+fn callbacks_waiting(data: &SurfaceData) -> bool {
+    !data
         .cached_state
         .get::<SurfaceAttributes>()
         .current()
         .frame_callbacks
-        .is_empty();
-    waiting
+        .is_empty()
+}
+
+/// Whether frame callbacks may go to a surface now. Only callbacks that wait
+/// use up the cycle, so the first commit after a pause is answered at once.
+fn may_answer_callbacks(data: &SurfaceData, cycle: RefreshCycle) -> bool {
+    callbacks_waiting(data)
         && cycle.claim(
             &data
                 .data_map
@@ -199,9 +206,10 @@ pub fn track_primary_scanout(
 }
 
 /// Lets through every `wp_commit_timer_v1` commit due by the time this frame
-/// is shown. Returns whether a later one is still waiting, which keeps the
-/// output rendering until it is due.
+/// is shown. Returns whether the output has to draw its next refresh for a
+/// later one. For a commit further away it sleeps until just before.
 pub fn signal_commit_timers(
+    common: &CommonState,
     shell: &Shell,
     output: &Output,
     cursor: &Cursor,
@@ -209,7 +217,7 @@ pub fn signal_commit_timers(
     released: &mut ReleasedClients,
 ) -> bool {
     let deadline = Time::<Monotonic>::from(presentation_time);
-    let mut waiting = false;
+    let mut next_due: Option<Duration> = None;
     for_each_surface(shell, output, cursor, |surface, data| {
         let Some(barriers) = data.data_map.get::<CommitTimerBarrierStateUserData>() else {
             return;
@@ -220,9 +228,20 @@ pub fn signal_commit_timers(
         if barriers.signal_until(deadline) {
             released.insert(surface);
         }
-        waiting |= barriers.next_deadline().is_some();
+        let due = barriers
+            .next_deadline()
+            .map(|due| Time::<Monotonic>::from(due).into());
+        next_due = [next_due, due].into_iter().flatten().min();
     });
-    waiting
+    next_due.is_some_and(|due| {
+        held_commits::draw_on_time(
+            common,
+            output,
+            due,
+            presentation_time,
+            output_refresh_interval(output),
+        )
+    })
 }
 
 /// Releases the `wp_fifo_v1` barrier of everything this output shows, and of
@@ -259,13 +278,20 @@ pub fn send_frame_callbacks(
     shell: &Shell,
     output: &Output,
     cursor: &Cursor,
-    now: Duration,
+    common: &CommonState,
     cycle: RefreshCycle,
 ) {
+    let now = common.start_time.elapsed();
     let throttle = Some(OCCLUDED_FRAME_THROTTLE);
-    send_frames_on_output(shell, output, now, throttle, |surface, data| {
-        surface_primary_scanout_output(surface, data)
-            .filter(|primary| primary != output || may_answer_callbacks(data, cycle))
+    send_frames_on_output(shell, output, now, throttle, |surface, data, resizing| {
+        // A transfer clears the previous output. The resize canvas hides
+        // the live surface until the client draws at the new size.
+        let primary = surface_primary_scanout_output(surface, data)
+            .or_else(|| resizing.then(|| output.clone()));
+        if primary.is_none() && callbacks_waiting(data) {
+            idle_callbacks::schedule(common, output);
+        }
+        primary.filter(|primary| primary != output || may_answer_callbacks(data, cycle))
     });
     // A client's cursor surface is in neither the shell model nor the layer
     // map, so it needs its own callback or an animated cursor draws once.
@@ -278,7 +304,7 @@ pub fn send_frame_callbacks(
 /// before the output goes: its layer surfaces get closed and no later frame
 /// on it would answer them, so a client blocked on one would wait forever.
 pub fn send_last_frame_callbacks(shell: &Shell, output: &Output, now: Duration) {
-    send_frames_on_output(shell, output, now, None, |_, _| Some(output.clone()));
+    send_frames_on_output(shell, output, now, None, |_, _, _| Some(output.clone()));
 }
 
 fn send_frames_on_output<F>(
@@ -286,16 +312,28 @@ fn send_frames_on_output<F>(
     output: &Output,
     now: Duration,
     throttle: Option<Duration>,
-    primary_scanout_output: F,
+    primary_for: F,
 ) where
-    F: FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+    F: Fn(&WlSurface, &SurfaceData, bool) -> Option<Output> + Copy,
 {
     if let Some(monitor) = shell.monitor(output) {
-        for tile in monitor.workspaces().iter().flat_map(Workspace::tiles) {
-            tile.window()
-                .send_frame(output, now, throttle, primary_scanout_output);
+        let visible = !monitor.is_hidden() && !shell.session_lock.is_active();
+        for (index, workspace) in monitor.workspaces().iter().enumerate() {
+            let active = visible && index == monitor.active_index();
+            for tile in workspace.tiles() {
+                let resizing = active
+                    && tile.resize_blur().strength() > 0.0
+                    && tile.is_shown()
+                    && workspace.fullscreen().is_none_or(|id| id == tile.id());
+                tile.window()
+                    .send_frame(output, now, throttle, |surface, data| {
+                        primary_for(surface, data, resizing)
+                    });
+            }
         }
     }
+    let primary_scanout_output =
+        |surface: &WlSurface, data: &SurfaceData| primary_for(surface, data, false);
     for layer in layer_map_for_output(output).layers() {
         layer.send_frame(output, now, throttle, primary_scanout_output);
     }
@@ -339,6 +377,7 @@ pub fn send_dmabuf_feedback(
 pub fn take_presentation_feedbacks(
     shell: &Shell,
     output: &Output,
+    cursor: &Cursor,
     states: &RenderElementStates,
 ) -> OutputPresentationFeedback {
     let mut feedback = OutputPresentationFeedback::new(output);
@@ -361,6 +400,14 @@ pub fn take_presentation_feedbacks(
     if let Some(lock) = shell.session_lock.surface_on(output) {
         take_presentation_feedback_surface_tree(
             lock.wl_surface(),
+            &mut feedback,
+            surface_primary_scanout_output,
+            flags,
+        );
+    }
+    for surface in cursor.surfaces() {
+        take_presentation_feedback_surface_tree(
+            surface,
             &mut feedback,
             surface_primary_scanout_output,
             flags,

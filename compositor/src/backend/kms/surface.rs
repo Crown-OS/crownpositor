@@ -71,7 +71,7 @@ use crate::{
             hdr_signal::{DEFAULT_SDR_REFERENCE, panel_luminance, set_hdr_signal},
             head::HeadState,
             present_watch::{PATIENCE, PresentWatch},
-            renderer,
+            presentation, renderer,
             tearing::{BufferLayout, FlipOutcome, FrameShape, Tearing},
             vrr::VrrGate,
         },
@@ -123,8 +123,8 @@ pub struct Surface {
     /// What clients shown here are told to allocate. `None` when the feedback
     /// could not be built; they keep the global default then.
     pub feedback: Option<SurfaceFeedback>,
-    /// A `wp_commit_timer_v1` commit is waiting for a later frame, so every
-    /// vblank has to render until it is due.
+    /// A `wp_commit_timer_v1` commit is due within a refresh or so, so every
+    /// vblank has to render until then.
     pub commit_timers_waiting: bool,
     retry_frame: bool,
     /// Async page flips for a game that asked to tear. `None` when the driver
@@ -581,6 +581,7 @@ fn signal_commit_timers(
     let State {
         backend,
         shell,
+        common,
         input,
         ..
     } = state;
@@ -592,6 +593,7 @@ fn signal_commit_timers(
         return released;
     };
     surface.commit_timers_waiting = present::signal_commit_timers(
+        common,
         shell,
         &surface.output,
         &input.cursor,
@@ -832,8 +834,12 @@ fn render_surface(
                 outcome = RenderOutcome::NoDamage;
             }
             if ready_to_submit(result.is_empty, sync_failed) {
-                let feedback =
-                    present::take_presentation_feedbacks(shell, &surface.output, &result.states);
+                let feedback = present::take_presentation_feedbacks(
+                    shell,
+                    &surface.output,
+                    &input.cursor,
+                    &result.states,
+                );
                 let shape = FrameShape {
                     game_on_primary: matches!(
                         &result.primary_element,
@@ -900,9 +906,8 @@ fn render_surface(
         late = surface.frame_clock.now() > target_presentation_time,
         "frame prepared"
     );
-    let now = common.start_time.elapsed();
     let cycle = surface.current_refresh_cycle();
-    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, common, cycle);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
 
     if outcome == RenderOutcome::Submitted {
@@ -1135,8 +1140,7 @@ fn start_refresh_cycle(state: &mut State, node: DrmNode, crtc: crtc::Handle) {
     }
     let cycle = surface.current_refresh_cycle();
     let mut released = ReleasedClients::default();
-    let now = common.start_time.elapsed();
-    present::send_frame_callbacks(shell, &surface.output, &input.cursor, now, cycle);
+    present::send_frame_callbacks(shell, &surface.output, &input.cursor, common, cycle);
     present::signal_fifo_barriers(shell, &surface.output, &input.cursor, cycle, &mut released);
     state.clear_blockers(released);
 }
@@ -1211,19 +1215,12 @@ pub fn on_vblank(
     } else {
         match surface.compositor.frame_submitted() {
             Ok(Some(mut feedback)) => {
-                let refresh = surface
-                    .frame_clock
-                    .refresh_interval()
-                    .map(Refresh::Fixed)
-                    .unwrap_or(Refresh::Unknown);
-                let flags = wp_presentation_feedback::Kind::Vsync
-                    | wp_presentation_feedback::Kind::HwCompletion
-                    | wp_presentation_feedback::Kind::HwClock;
+                let clock = &surface.frame_clock;
                 feedback.presented::<_, smithay::utils::Monotonic>(
                     time,
-                    refresh,
+                    presentation::refresh(clock.refresh_interval(), clock.vrr()),
                     sequence as u64,
-                    flags,
+                    presentation::vblank_flags(!presentation_time.is_zero()),
                 );
             }
             Ok(None) => {}
