@@ -110,7 +110,7 @@ use crate::{
         secrets_daemon::is_secrets_daemon,
     },
 };
-use crownos_config::schema::{Agents, Input, Scope as GrantScope};
+use crownos_config::schema::{Agents, ContextAccess, Input, Scope as GrantScope};
 use wayland_server::Client;
 
 /// Fields prefixed with an underscore retain protocol globals for the
@@ -283,6 +283,7 @@ impl WaylandState {
     pub fn try_new(
         display: &DisplayHandle,
         loop_handle: LoopHandle<'static, State>,
+        context_access: ContextAccess,
     ) -> anyhow::Result<Self> {
         let clock = Clock::<Monotonic>::new();
 
@@ -305,7 +306,7 @@ impl WaylandState {
         let trusted: TrustedExecutables = Arc::new(RwLock::new(trusted_executables(
             &agents.trusted_executables,
         )));
-        let context_grants: ContextGrants = Arc::new(RwLock::new(config::load_context_access()));
+        let context_grants: ContextGrants = Arc::new(RwLock::new(context_access));
         let agent_filter = |scope: GrantScope| {
             let trusted = Arc::clone(&trusted);
             let grants = Arc::clone(&context_grants);

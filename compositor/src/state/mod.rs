@@ -250,8 +250,11 @@ impl State {
         let config = ConfigState::init(&common.event_loop_handle)?;
         let input = InputState::new(&config.current);
         let backend = BackendState::try_new()?;
-        let wayland =
-            WaylandState::try_new(&common.display_handle, common.event_loop_handle.clone())?;
+        let wayland = WaylandState::try_new(
+            &common.display_handle,
+            common.event_loop_handle.clone(),
+            config.current.context_access.clone(),
+        )?;
         let shell = Shell::try_new(&common.display_handle, &config.current)?;
         let visual_context_rules = config.current.visual_context.clone();
         let xwayland = Xwayland::start(&common.event_loop_handle);

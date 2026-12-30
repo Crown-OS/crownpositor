@@ -20,7 +20,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 /// Grants are read strictly: a file that does not parse gives no grants for
 /// now, and is never replaced with defaults.
-pub fn load_context_access() -> ContextAccess {
+fn load_context_access() -> ContextAccess {
     load_strict(ContextAccess::SECTION).unwrap_or_else(|error| {
         tracing::warn!(%error, "context_access.ron does not parse; no app gets context");
         ContextAccess::default()
@@ -38,6 +38,14 @@ pub fn edit_section<T: DeserializeOwned + Serialize + Default>(
     edit(&mut value);
     save(section, &value)?;
     Ok(value)
+}
+
+fn load_or_defaults<T: DeserializeOwned + Serialize + Default>(section: &str) -> T {
+    load_strict(section).unwrap_or_else(|error| {
+        tracing::warn!(%error, section, "the defaults are used");
+        // Not `T::default()`: the distro and the machine can set other defaults.
+        load(section)
+    })
 }
 
 fn reload<T: DeserializeOwned + Serialize + Default + Clone>(section: &str, current: &T) -> T {
@@ -64,23 +72,24 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads every section the compositor cares about.
+    /// Reads every section the compositor cares about. A section that does not
+    /// parse gets its defaults, so that the session starts.
     pub fn load() -> Self {
-        let compositor: Compositor = load(Compositor::SECTION);
+        let compositor: Compositor = load_or_defaults(Compositor::SECTION);
 
         Self {
             window_rules: WindowRules::compile(&compositor.window_rules),
             compositor,
-            keybinds: load(Keybinds::SECTION),
-            appearance: load(Appearance::SECTION),
-            display: load(Display::SECTION),
-            glass: load(GlassSettings::SECTION),
-            lock: load(Lock::SECTION),
-            theme: load(Theme::SECTION),
-            agents: load(Agents::SECTION),
-            visual_context: load(VisualContext::SECTION),
+            keybinds: load_or_defaults(Keybinds::SECTION),
+            appearance: load_or_defaults(Appearance::SECTION),
+            display: load_or_defaults(Display::SECTION),
+            glass: load_or_defaults(GlassSettings::SECTION),
+            lock: load_or_defaults(Lock::SECTION),
+            theme: load_or_defaults(Theme::SECTION),
+            agents: load_or_defaults(Agents::SECTION),
+            visual_context: load_or_defaults(VisualContext::SECTION),
             context_access: load_context_access(),
-            input: load(Input::SECTION),
+            input: load_or_defaults(Input::SECTION),
         }
     }
 

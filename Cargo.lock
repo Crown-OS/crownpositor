@@ -458,7 +458,9 @@ dependencies = [
  "regex",
  "ron",
  "serde",
+ "tempfile",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

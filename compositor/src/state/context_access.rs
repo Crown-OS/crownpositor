@@ -28,14 +28,12 @@ const ASK_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// Copies the trusted executables of `agents.ron` one time, and ends the
 /// session grants of an earlier login. Runs before the context global
-/// exists. A grant file that does not parse is left alone.
+/// exists. A grant file that does not parse is left alone, and
+/// [`config::Config::load`] logs why.
 pub fn prepare_on_startup() {
-    let mut access: ContextAccess = match crownos_config::load_strict(ContextAccess::SECTION) {
-        Ok(access) => access,
-        Err(error) => {
-            tracing::warn!(target: AUDIT, %error, "context_access.ron does not parse; not migrating");
-            return;
-        }
+    let Ok(mut access) = crownos_config::load_strict::<ContextAccess>(ContextAccess::SECTION)
+    else {
+        return;
     };
     let agents: Agents = crownos_config::load(Agents::SECTION);
     let forgot = access.forget_session_grants();
