@@ -43,6 +43,12 @@ test counts frame callbacks as a window moves between two equal displays.
 The last check compares each pair of images. It rejects missing images and
 incomplete writes, even if the two files contain the same bytes.
 
+The presentation test reads the log of a client. Each frame must get an
+answer: shown, or replaced by a newer one. A frame with a
+`wp_commit_timer_v1` time must not cause other frames until it is due. The
+clients of an output that goes, and of a hidden workspace, must continue to
+draw.
+
 To run just the monitor and frame checks on a host Wayland display, run
 
 ```sh

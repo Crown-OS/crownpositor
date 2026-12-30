@@ -8,6 +8,7 @@
 //! cargo run -p compositor --example multi_monitor_probe -- placements
 //! cargo run -p compositor --example multi_monitor_probe -- move APP_ID_OR_WINDOW OUTPUT
 //! cargo run -p compositor --example multi_monitor_probe -- workspaces
+//! cargo run -p compositor --example multi_monitor_probe -- activate OUTPUT NUMBER[,NUMBER...]
 //! cargo run -p compositor --example multi_monitor_probe -- mode [OUTPUT [tiling|floating]]
 //! cargo run -p compositor --example multi_monitor_probe -- info [SECONDS]
 //! cargo run -p compositor --example multi_monitor_probe -- brightness [OUTPUT [LEVEL[,LEVEL...]|refresh]]
@@ -17,6 +18,9 @@
 //! `--fullscreen-later-on` once it has drawn its first frame. `--decoration
 //! server` asks the compositor to draw the title bar, which a drag can hold.
 //! `--animate` requests a new frame on each callback and prints the window index.
+//!
+//! `activate` switches to each workspace in turn, counted from 1, and does
+//! not wait for the switch before it to end.
 //!
 //! `placements` and `move` bind `crownos_window_control_manager_v1`, `mode` binds
 //! `crownos_workspace_mode_manager_v1`, `info` binds
@@ -53,6 +57,10 @@ enum Command {
         output: String,
     },
     Workspaces,
+    Activate {
+        output: String,
+        numbers: Vec<usize>,
+    },
     Mode {
         output: Option<String>,
         mode: Option<String>,
@@ -69,7 +77,8 @@ enum Command {
 fn parse(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<Command> {
     let usage = "usage: multi_monitor_probe spawn N --app-id X [--workspace K] \
         [--fullscreen-on OUTPUT | --fullscreen-later-on OUTPUT] [--decoration server] [--animate] | placements \
-        | move APP_ID_OR_WINDOW OUTPUT | workspaces | mode [OUTPUT [tiling|floating]] | info [SECONDS] \
+        | move APP_ID_OR_WINDOW OUTPUT | workspaces | activate OUTPUT NUMBER[,NUMBER...] \
+        | mode [OUTPUT [tiling|floating]] | info [SECONDS] \
         | brightness [OUTPUT [LEVEL[,LEVEL...]|refresh]]";
     match arguments.next().as_deref() {
         Some("spawn") => {
@@ -123,6 +132,16 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<Command>
             output: arguments.next().context(usage)?,
         }),
         Some("workspaces") => Ok(Command::Workspaces),
+        Some("activate") => Ok(Command::Activate {
+            output: arguments.next().context(usage)?,
+            numbers: arguments
+                .next()
+                .context(usage)?
+                .split(',')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .context("a workspace must be a number")?,
+        }),
         Some("mode") => Ok(Command::Mode {
             output: arguments.next(),
             mode: arguments.next(),
@@ -167,6 +186,7 @@ fn main() -> anyhow::Result<()> {
         Command::Placements => placements::run(),
         Command::Move { window, output } => move_to_output::run(&window, &output),
         Command::Workspaces => workspaces::run(),
+        Command::Activate { output, numbers } => workspaces::activate(&output, &numbers),
         Command::Mode { output, mode } => mode::run(output.as_deref(), mode.as_deref()),
         Command::Info { seconds } => info::run(seconds),
         Command::Brightness { output, change } => brightness::run(output.as_deref(), change),

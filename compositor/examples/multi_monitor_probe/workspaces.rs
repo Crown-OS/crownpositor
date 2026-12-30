@@ -1,9 +1,11 @@
 //! `workspaces`: each `ext_workspace` group, the outputs it is on and its
-//! workspaces, the active one marked.
+//! workspaces, the active one marked. `activate` switches between them.
+
+use std::{thread::sleep, time::Duration};
 
 use anyhow::Context;
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, event_created_child,
+    Connection, Dispatch, EventQueue, QueueHandle, event_created_child,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{wl_output, wl_registry},
 };
@@ -14,6 +16,8 @@ use wayland_protocols::ext::workspace::v1::client::{
 };
 
 const OUTPUT_VERSION: u32 = 4;
+/// Shorter than a workspace switch, so the next switch interrupts it.
+const SWITCH_GAP: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
 struct Group {
@@ -42,9 +46,22 @@ impl Workspaces {
             .find(|(known, _)| known == output)
             .map_or("?", |(_, name)| name.as_str())
     }
+
+    fn on_output(&self, name: &str) -> Option<&[ExtWorkspaceHandleV1]> {
+        self.groups
+            .iter()
+            .map(|(_, group)| group)
+            .find(|group| {
+                group
+                    .outputs
+                    .iter()
+                    .any(|output| self.output_name(output) == name)
+            })
+            .map(|group| group.workspaces.as_slice())
+    }
 }
 
-pub fn run() -> anyhow::Result<()> {
+fn connect() -> anyhow::Result<(EventQueue<Workspaces>, Workspaces, ExtWorkspaceManagerV1)> {
     let connection = Connection::connect_to_env().context("no Wayland compositor to talk to")?;
     let (globals, mut queue) = registry_queue_init::<Workspaces>(&connection)?;
     let handle = queue.handle();
@@ -60,12 +77,35 @@ pub fn run() -> anyhow::Result<()> {
             state.output_names.push((output, String::new()));
         }
     }
-    globals
+    let manager = globals
         .bind::<ExtWorkspaceManagerV1, _, _>(&handle, 1..=1, ())
         .context("the compositor does not offer ext_workspace_v1")?;
     queue.roundtrip(&mut state)?;
     queue.roundtrip(&mut state)?;
+    Ok((queue, state, manager))
+}
 
+/// Shows each workspace of `output` in turn, counted from 1. Each switch
+/// starts before the one before it has come to rest.
+pub fn activate(output: &str, numbers: &[usize]) -> anyhow::Result<()> {
+    let (mut queue, mut state, manager) = connect()?;
+    for (step, number) in numbers.iter().enumerate() {
+        if step > 0 {
+            sleep(SWITCH_GAP);
+        }
+        number
+            .checked_sub(1)
+            .and_then(|index| state.on_output(output)?.get(index))
+            .with_context(|| format!("{output} has no workspace {number}"))?
+            .activate();
+        manager.commit();
+        queue.roundtrip(&mut state)?;
+    }
+    Ok(())
+}
+
+pub fn run() -> anyhow::Result<()> {
+    let (_, state, _) = connect()?;
     for (_, group) in &state.groups {
         let outputs: Vec<&str> = group
             .outputs

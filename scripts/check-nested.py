@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROBES = (
     "multi_monitor",
+    "presentation",
     "hidden_toplevel",
     "keyboard_focus",
     "input",
@@ -22,6 +23,7 @@ SUITES = (
     "input",
     "keyboard_focus",
     "multi_monitor",
+    "presentation",
     "session_startup",
     "termination",
     "unplugged_monitor",
@@ -57,6 +59,7 @@ def check(root):
     env = environment(root)
     cargo = ["--locked", "-p", "compositor"]
     examples = [arg for probe in PROBES for arg in ("--example", f"{probe}_probe")]
+    examples.extend(["--example", "wlr_outputs"])
     suites = [arg for suite in SUITES for arg in ("--test", f"nested_{suite}")]
     tests = ["cargo", "test", *cargo, *suites, "--no-fail-fast"]
     subprocess.run(
