@@ -5,9 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-config = { path = "../../config" }
-protocols = { path = "../../protocols" }
-lockscreen = { path = "../../lockscreen" }
+config = { path = "../config" }
+protocols = { path = "../protocols" }
+lockscreen = { path = "../lockscreen" }
 crownpositor-layout = { path = "../layout" }
 crownpositor-color = { path = "../color" }
 crownpositor-gpu = { path = "../gpu" }

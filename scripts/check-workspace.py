@@ -5,8 +5,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-# Dependencies within crates/ must point to an earlier group. Existing public
-# libraries such as protocols and config are shared inputs at any level.
+# Private libraries can use earlier groups and shared libraries such as protocols.
 LAYERS = (
     ("core", "animation", "backend", "gpu", "color", "wayland", "session"),
     ("backend-kms", "backend-winit", "layout", "display"),
@@ -25,11 +24,14 @@ metadata = json.loads(subprocess.check_output(
 packages = {
     package["name"]: package
     for package in metadata["packages"]
-    if Path(package["manifest_path"]).is_relative_to(ROOT / "crates")
+    if package["name"].startswith("crownpositor-") and package["name"] != "crownpositor-control"
 }
 if packages.keys() != level.keys():
     raise SystemExit(f"Update layer assignments for {sorted(packages.keys() ^ level.keys())}")
 for name, package in packages.items():
+    directory = name.removeprefix("crownpositor-")
+    if Path(package["manifest_path"]) != ROOT / directory / "Cargo.toml":
+        raise SystemExit(f"Expected {name} at {directory}/Cargo.toml")
     for dependency in package["dependencies"]:
         target = dependency["name"]
         if target == "compositor" or level.get(target, -1) >= level[name]:

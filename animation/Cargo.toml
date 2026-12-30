@@ -5,6 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-config = { path = "../../config" }
+config = { path = "../config" }
 smithay.workspace = true
 tracing.workspace = true

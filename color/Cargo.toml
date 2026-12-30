@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-config = { path = "../../config" }
-protocols = { path = "../../protocols" }
+config = { path = "../config" }
+protocols = { path = "../protocols" }
 smithay = { workspace = true, features = ["wayland_frontend"] }
 tracing.workspace = true

@@ -8,8 +8,9 @@ protocols and client libraries retain their package names.
 
 ## Ownership
 
-Each directory under `crates/` builds a private `crownpositor-<directory>`
-library. Run `python3 scripts/check-workspace.py` to check dependency direction.
+Each directory in the table is at the workspace root. It builds a private
+`crownpositor-<directory>` library.
+Run `python3 scripts/check-workspace.py` to check dependency direction.
 A library may depend on earlier groups and existing shared packages. Only the
 application combines all groups. Keep callbacks that need application state in
 the application, or pass them to a generic service at construction time.

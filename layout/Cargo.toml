@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-config = { path = "../../config" }
-protocols = { path = "../../protocols" }
+config = { path = "../config" }
+protocols = { path = "../protocols" }
 crownpositor-core = { path = "../core" }
 smithay = { workspace = true, features = ["wayland_frontend"] }
 

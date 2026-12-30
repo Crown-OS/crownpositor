@@ -9,5 +9,5 @@ crownpositor-core = { path = "../core" }
 crownpositor-effects = { path = "../effects" }
 crownpositor-shell = { path = "../shell" }
 smithay = { workspace = true, features = ["desktop","wayland_frontend","renderer_glow"] }
-protocols = { path = "../../protocols" }
+protocols = { path = "../protocols" }
 tracing.workspace = true
