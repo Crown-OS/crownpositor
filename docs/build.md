@@ -30,10 +30,10 @@ cargo build --workspace --release --locked
 
 To check the compositor without a desktop session, install Weston with its
 headless backend, Mesa with software rendering, D-Bus and GNU coreutils.
-Allow 350 MiB for the frame pairs in `/tmp`. Run
+Allow 350 MiB for the frame pairs in the Cargo target directory. Run
 
 ```sh
-python3 -B -m unittest discover -s scripts -p test_frame_check.py
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/check-nested.py
 ```
 
@@ -68,6 +68,41 @@ pairs of uncompressed RGB images in a temporary directory.
 The full workspace suite also exercises PAM. The lockscreen worker fixture
 assumes that PAM rejects requests to an unconfigured service. Check the host
 test environment if that assertion fails.
+
+## Presentation benchmark
+
+To compare two builds, keep the compositor binary of the first build, then
+run the benchmark with a label for each binary:
+
+```sh
+cp target/debug/compositor /tmp/before
+# change and build the compositor
+python3 scripts/check-nested.py --benchmark \
+    before=/tmp/before after=target/debug/compositor --json result.json
+```
+
+Without a binary it measures the current build. `--scenario` selects one
+scenario, and `--runs` and `--seconds` set the length. One run takes about
+half a minute for each binary. The runs alternate between the binaries. Do
+not build other software at the same time.
+
+| Scenario | What it measures |
+|---|---|
+| idle | Frames, CPU time and voluntary context switches with one still window |
+| animated | The rate and the gaps of frame callbacks, and the time from a commit until it is shown |
+| hidden | The same client on a workspace that no output shows |
+| held_commit | The cost of a frame that is due later, and how late it is |
+| interrupted | The time until the last frame after five switches that interrupt each other |
+| output_loss | The longest time without a callback when an output goes and when it returns |
+
+These numbers come from outside the compositor: the events that a client
+receives, the commits on the host display, and `/proc`. They have limits:
+
+- The renderer is Mesa's software renderer. CPU time includes the drawing.
+- The host has a 60 Hz timer and no panel. A nested frame gets the time of
+  the buffer swap, not the time when light leaves a display.
+- The KMS backend, its vblanks, VRR and direct scanout do not run.
+- The host log adds a small cost to each frame, equal for all builds.
 
 See the [subsystem map and hardware matrix](architecture.md) for the
 expected behavior of each route. For hardware measurements, record the commit, GPU and driver versions,
